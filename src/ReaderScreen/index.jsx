@@ -7,6 +7,7 @@ import {
   View,
   Animated,
   NativeModules,
+  useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
@@ -134,6 +135,7 @@ const Reader = ({ navigation, route }) => {
   const tukBookmarks = useSelector((state) => state.tukBookmarks);
   const isAudioSyncScroll = useSelector((state) => state.isAudioSyncScroll);
   const isPlayerDragging = useSelector((state) => state.isPlayerDragging);
+  const { fontScale } = useWindowDimensions();
 
   const webViewRef = useRef(null);
   const { webView } = styles;
@@ -555,7 +557,8 @@ const Reader = ({ navigation, route }) => {
         isSpanishTranslation,
         readerTheme,
         isLarivaar,
-        pageTopMarginRef.current
+        pageTopMarginRef.current,
+        fontScale
       ),
       baseUrl: Platform.OS === "ios" ? "./" : "",
     };
@@ -572,6 +575,7 @@ const Reader = ({ navigation, route }) => {
     isSpanishTranslation,
     readerTheme,
     isLarivaar,
+    fontScale,
   ]);
 
   // Called by useBookmarks immediately before the jump is posted to the WebView.
@@ -978,6 +982,7 @@ const Reader = ({ navigation, route }) => {
           webviewDebuggingEnabled={isDevBuild}
           javaScriptEnabled
           originWhitelist={["*"]}
+          textZoom={100}
           onLoadStart={handleLoadStart}
           onLoadEnd={handleLoadEnd}
           ref={webViewRef}
