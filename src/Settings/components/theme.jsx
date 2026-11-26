@@ -19,10 +19,14 @@ import SettingsRow from "./comon/SettingsRow";
 // as the raw id rather than an empty row.
 const ThemeComponent = ({ navigate }) => {
   const theme = useSelector((state) => state.theme);
+  const customThemeConfig = useSelector((state) => state.customThemeConfig);
   const language = useSelector((state) => state.language);
   const registry = useThemeRegistry();
   const current = themeOptions(registry).find((option) => option.value === theme);
-  const label = current ? themeLabel(current, language, STRINGS) : theme;
+  let label = current ? themeLabel(current, language, STRINGS) : theme;
+  if (!current && theme === "custom") {
+    label = customThemeConfig?.name || STRINGS.reader_theme_custom || "Custom";
+  }
 
   return (
     <SettingsRow

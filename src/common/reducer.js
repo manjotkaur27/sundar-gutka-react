@@ -55,6 +55,10 @@ const theme = createReducer(constant.Default, {
   [actionTypes.SET_THEME]: (state, action) => action.value,
 });
 
+const customThemeConfig = createReducer(null, {
+  [actionTypes.SET_CUSTOM_THEME]: (state, action) => action.value,
+});
+
 // Theme ids whose suggested translation/transliteration defaults have already
 // been applied once. Persisted, so a theme never re-seeds across launches and a
 // user's later manual toggle is permanent. See setReaderTheme().
@@ -909,6 +913,7 @@ const appReducer = combineReducers({
   transliterationLanguage,
   isTransliteration,
   theme,
+  customThemeConfig,
   readerThemeSeeded,
   isAutoScroll,
   isAudio,

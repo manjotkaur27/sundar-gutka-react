@@ -115,7 +115,8 @@ const Reader = ({ navigation, route }) => {
   const isAudioFeatureEnabled = useSelector((state) => state.isAudioFeatureEnabled);
   const isAudioFeatureOn = isAudioFeatureEnabled ?? true;
   const isTransliteration = useSelector((state) => state.isTransliteration);
-  const fontSize = useSelector((state) => state.fontSize);
+  const globalFontSize = useSelector((state) => state.fontSize);
+  const fontSize = readerTheme?.customFontSize || globalFontSize;
   const baniFontFace = useSelector((state) => state.baniFontFace);
   const isLarivaar = useSelector((state) => state.isLarivaar);
   const isLarivaarAssist = useSelector((state) => state.isLarivaarAssist);

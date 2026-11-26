@@ -34,7 +34,7 @@ export const themeOptions = (registry = bundledRegistry()) => [
   { value: constant.Light, record: registry.byId.light, labelKey: "light" },
   { value: constant.Dark, record: registry.byId.dark, labelKey: "dark" },
   ...registry.list
-    .filter((t) => !APPEARANCE_RECORD_IDS.has(t.id))
+    .filter((t) => !APPEARANCE_RECORD_IDS.has(t.id) && t.id !== "custom" && !t.isCustom)
     .map((t) => ({
       value: t.id,
       record: t,

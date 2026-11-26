@@ -166,3 +166,6 @@ export const SET_REMOTE_THEMES = "SET_REMOTE_THEMES";
 
 // Settings sync bookkeeping: per-key clocks and server bases.
 export const MERGE_SETTINGS_SYNC_META = "MERGE_SETTINGS_SYNC_META";
+
+// Custom theme builder configuration
+export const SET_CUSTOM_THEME = "SET_CUSTOM_THEME";

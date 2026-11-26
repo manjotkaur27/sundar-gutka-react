@@ -40,7 +40,7 @@ import reportPothiEmptied from "../Pothi/reportPothiEmptied";
 // mode.
 
 const FolderScreen = ({ navigation, route }) => {
-  const { c, layout, space, radii } = useTokens();
+  const { c, layout, space, radii, theme } = useTokens();
   const dispatch = useDispatch();
   const { navigate } = navigation;
   // `baniTitle` is the GurbaniAkhar face, right for a bundled folder whose name
@@ -279,7 +279,12 @@ const FolderScreen = ({ navigation, route }) => {
     // is not the one the user took to get in.
     <SafeArea backgroundColor={c.backgroundAlt} edges={["bottom", "left", "right"]}>
       <StatusBarComponent backgroundColor={c.backgroundAlt} />
-      <View style={{ flex: 1, backgroundColor: c.backgroundAlt }}>
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: theme?.customGradient ? "transparent" : c.backgroundAlt,
+        }}
+      >
         <ScreenHeader
           title={title}
           titleVariant={titleVariant}

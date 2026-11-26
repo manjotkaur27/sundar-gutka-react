@@ -230,12 +230,14 @@ const HomeScreen = React.memo(({ navigation }) => {
   // second strip of `baniGround` for the rows to disappear behind. It went
   // unnoticed for as long as the app hid the system navigation bar and the inset
   // was always zero.
+  const screenBg = theme?.customGradient ? "transparent" : baniGround;
+
   return baniLengthSelector ? (
     <BaniLengthSelector />
   ) : (
     <SafeArea backgroundColor={baniGround} edges={["left", "right"]}>
       <StatusBarComponent backgroundColor={baniGround} />
-      <View style={[{ backgroundColor: baniGround }, styles.container]}>
+      <View style={[{ backgroundColor: screenBg }, styles.container]}>
         {/* The masthead's width is fixed by its ornaments, so it stops growing
             at the chrome ceiling. Past it the name broke mid-word. */}
         <TextScaleLimit max={CHROME_SCALE_MAX}>

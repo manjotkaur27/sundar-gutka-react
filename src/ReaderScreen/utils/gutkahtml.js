@@ -198,6 +198,11 @@ const htmlTemplate = (
     }
     body {
       background-color: ${backColor};
+      ${
+        readerTheme.background?.gradientCss
+          ? `background: ${readerTheme.background.gradientCss}; background-attachment: fixed;`
+          : ""
+      }
       word-break: break-word;
       margin-top:${pageTopMargin}px;
     }

@@ -1,5 +1,6 @@
 import React from "react";
 import { View, ImageBackground, StyleSheet, Text as RNText } from "react-native";
+import LinearGradient from "react-native-linear-gradient";
 import { readerThemeShape } from "@theme/reader";
 import { constant } from "@common";
 
@@ -243,6 +244,19 @@ const ThemePreview = ({ theme }) => {
         />
         {body}
       </View>
+    );
+  }
+
+  if (theme.customGradient?.stops?.length >= 2) {
+    return (
+      <LinearGradient
+        colors={theme.customGradient.stops}
+        start={theme.customGradient.start || { x: 0, y: 0 }}
+        end={theme.customGradient.end || { x: 0, y: 1 }}
+        style={styles.surface}
+      >
+        {body}
+      </LinearGradient>
     );
   }
 

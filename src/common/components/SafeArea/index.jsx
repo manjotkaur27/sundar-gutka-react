@@ -1,6 +1,9 @@
 import React from "react";
+import { StyleSheet } from "react-native";
+import LinearGradient from "react-native-linear-gradient";
 import { SafeAreaView } from "react-native-safe-area-context";
 import PropTypes from "prop-types";
+import useTheme from "../../context";
 import { glyphsForSurface, useNavBarSurface } from "../../systemBars";
 
 // A screen that fills the window and owns the bottom edge is, by definition,
@@ -19,11 +22,25 @@ import { glyphsForSurface, useNavBarSurface } from "../../systemBars";
 // mounting over the bar claims after it and therefore outranks it, and hands
 // back on pop.
 const SafeArea = ({ children, backgroundColor, edges = [], flex = 1 }) => {
+  const { theme } = useTheme();
+  const customGradient = theme?.customGradient;
   const ownsBottom = flex === 1 && edges.includes("bottom");
   useNavBarSurface(ownsBottom ? glyphsForSurface(backgroundColor) : null);
 
   return (
-    <SafeAreaView style={[{ backgroundColor, flex }]} edges={edges}>
+    <SafeAreaView
+      style={[{ backgroundColor: customGradient ? "transparent" : backgroundColor, flex }]}
+      edges={edges}
+    >
+      {customGradient && flex === 1 && (
+        <LinearGradient
+          colors={customGradient.stops}
+          start={customGradient.start || { x: 0, y: 0 }}
+          end={customGradient.end || { x: 0, y: 1 }}
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+        />
+      )}
       {children}
     </SafeAreaView>
   );

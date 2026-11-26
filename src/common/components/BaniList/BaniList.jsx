@@ -18,7 +18,7 @@ const AUDIO_MARK_RATIO = 0.75;
 // `showAudio` marks the banis that have a recording. Only lists whose rows ARE
 // banis turn it on; Bookmarks rows are sections of one bani, not banis.
 const BaniList = React.memo(({ data, onPress, showAudio = false }) => {
-  const { c, space, layout, scale } = useTokens();
+  const { c, space, layout, scale, theme } = useTokens();
   const banisWithAudio = useBanisWithAudio();
   // The bani list keeps its own ground; every other colour here is a role.
   const baniListPalette = useScreenPalette("baniList");
@@ -133,7 +133,12 @@ const BaniList = React.memo(({ data, onPress, showAudio = false }) => {
     // One flat ground, the same one the header sits on, so the list reads as a
     // continuation of the screen rather than a panel dropped onto it. It fills
     // the viewport so a short folder (e.g. Sawaiye) shows no seam.
-    <View style={{ flex: 1, backgroundColor: baniListPalette.surface }}>
+    <View
+      style={{
+        flex: 1,
+        backgroundColor: theme?.customGradient ? "transparent" : baniListPalette.surface,
+      }}
+    >
       <AnimatedFlatList
         style={!isPotrait && Platform.OS === "ios" && { marginLeft: 30 }}
         // No paddingTop. Each row already pads itself, so an extra 8pt here sat

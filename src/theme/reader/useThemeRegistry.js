@@ -10,7 +10,11 @@ import { mergeThemeRegistry } from "./registry";
  */
 const useThemeRegistry = () => {
   const remoteThemes = useSelector((state) => state.remoteThemes);
-  return useMemo(() => mergeThemeRegistry(remoteThemes), [remoteThemes]);
+  const customThemeConfig = useSelector((state) => state.customThemeConfig);
+  return useMemo(
+    () => mergeThemeRegistry(remoteThemes, customThemeConfig),
+    [remoteThemes, customThemeConfig]
+  );
 };
 
 export default useThemeRegistry;

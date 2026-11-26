@@ -29,7 +29,8 @@ const PothiReaderScreen = ({ navigation, route }) => {
   const { theme: readerTheme } = useReaderTheme();
   const { title, baniIds } = route.params?.params ?? {};
 
-  const fontSize = useSelector((state) => state.fontSize);
+  const globalFontSize = useSelector((state) => state.fontSize);
+  const fontSize = readerTheme?.customFontSize || globalFontSize;
   const baniFontFace = useSelector((state) => state.baniFontFace);
   const isTransliteration = useSelector((state) => state.isTransliteration);
   const isEnglishTranslation = useSelector((state) => state.isEnglishTranslation);

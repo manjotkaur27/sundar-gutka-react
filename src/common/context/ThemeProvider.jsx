@@ -43,7 +43,12 @@ const ThemeProvider = ({ children }) => {
       // Seva and Settings each override a dozen roles of their own, and left
       // active they would paint their navy straight back over the theme.
       const record = byId[themeMode];
-      return { ...base, c: { ...base.c, ...record.app }, designedTheme: themeMode };
+      return {
+        ...base,
+        c: { ...base.c, ...record.app },
+        designedTheme: themeMode,
+        customGradient: record?.customGradient || null,
+      };
     }
     if (themeMode === constant.Light) {
       return lightTheme;

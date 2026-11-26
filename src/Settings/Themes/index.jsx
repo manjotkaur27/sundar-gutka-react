@@ -1,9 +1,12 @@
-import React, { useCallback, useEffect, useMemo } from "react";
-import { Animated, View, StyleSheet, useWindowDimensions } from "react-native";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Animated, Pressable, View, StyleSheet, useWindowDimensions } from "react-native";
 import { useDispatch, useSelector } from "react-redux";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Icon } from "@rneui/themed";
+import { buildCustomReaderTheme } from "@theme/reader/customTheme";
 import useThemeRegistry from "@theme/reader/useThemeRegistry";
 import PropTypes from "prop-types";
-import { applyTheme } from "@common/actions";
+import { applyTheme, setCustomTheme } from "@common/actions";
 import useTokens from "@common/hooks/useTokens";
 import {
   STRINGS,
@@ -13,25 +16,18 @@ import {
   useBackHandler,
   useCustomScrollbar,
   trackThemeEvent,
+  CustomText,
 } from "@common";
 import { ScreenHeader, Text } from "../../common/components/ui";
 import { useThemePickerRefresh } from "../../services/themes/useRemoteThemesSync";
+import {
+  ACTIVE_CUSTOM_THEME_ID_KEY,
+  CUSTOM_THEME_STORAGE_KEY,
+  SAVED_CUSTOM_THEMES_KEY,
+} from "../ThemeBuilder/constants";
 import { themeLabel, themeOptions } from "./options";
 import SystemThemePreview from "./SystemThemePreview";
 import ThemeTile from "./ThemeTile";
-
-// The app's single theme picker.
-//
-// One flat grid, no section headings: the tiles fit on a screen, and someone
-// choosing a page does not think in categories like "traditional" or "high
-// contrast". Tapping a tile applies it immediately — the tile IS the preview,
-// rendered from the theme's own record, and the change is instant and
-// reversible, so a confirm step only added a tap.
-//
-// Choosing a designed theme sets BOTH axes at once: Blue puts the app in dark
-// and the Reader in Blue, Puratan puts the app in light and the Reader on
-// parchment. That pairing is declared in each theme record (`base`), so this
-// screen only has to store the choice.
 
 // Three columns from 600dp up — tablets, unfolded foldables and landscape
 // phones. Recomputed from useWindowDimensions, so rotating reflows the grid
@@ -42,12 +38,22 @@ const styles = StyleSheet.create({
   body: { flex: 1 },
   hint: { textAlign: "center" },
   grid: { flexDirection: "row", flexWrap: "wrap" },
+  createCard: {
+    aspectRatio: 3 / 4,
+    borderWidth: 1.5,
+    borderStyle: "dashed",
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  label: { marginTop: 6, textAlign: "center" },
 });
 
 const Themes = ({ navigation }) => {
   const dispatch = useDispatch();
-  const { c, space, layout } = useTokens();
+  const { c, space, layout, radii } = useTokens();
   const selected = useSelector((state) => state.theme);
+  const customThemeConfig = useSelector((state) => state.customThemeConfig);
   const language = useSelector((state) => state.language);
   // Bundled themes plus whatever the backend has added, corrected or withdrawn.
   const registry = useThemeRegistry();
@@ -55,6 +61,38 @@ const Themes = ({ navigation }) => {
   // asks for a fresh one — TTL-gated, and a no-op offline.
   useThemePickerRefresh();
   const options = useMemo(() => themeOptions(registry), [registry]);
+
+  const [savedCustomThemes, setSavedCustomThemes] = useState([]);
+  const [activeCustomId, setActiveCustomId] = useState(null);
+
+  const loadCustomThemes = useCallback(() => {
+    Promise.all([
+      AsyncStorage.getItem(SAVED_CUSTOM_THEMES_KEY),
+      AsyncStorage.getItem(ACTIVE_CUSTOM_THEME_ID_KEY),
+    ])
+      .then(([rawSaved, rawActiveId]) => {
+        if (rawSaved) {
+          try {
+            const parsed = JSON.parse(rawSaved);
+            if (Array.isArray(parsed)) {
+              setSavedCustomThemes(parsed);
+            }
+          } catch {
+            // ignore malformed storage
+          }
+        }
+        setActiveCustomId(rawActiveId || null);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    loadCustomThemes();
+    if (typeof navigation?.addListener === "function") {
+      return navigation.addListener("focus", loadCustomThemes);
+    }
+    return undefined;
+  }, [loadCustomThemes, navigation]);
 
   const { width } = useWindowDimensions();
   const columns = width >= WIDE_BREAKPOINT ? 3 : 2;
@@ -93,6 +131,60 @@ const Themes = ({ navigation }) => {
     },
     [dispatch, selected, registry]
   );
+
+  const applyCustomThemeItem = useCallback(
+    (item) => {
+      trackThemeEvent("selected", {
+        theme_id: "custom",
+        previous: selected,
+        source: "custom",
+      });
+      setActiveCustomId(item.id || null);
+      dispatch(setCustomTheme(item));
+      dispatch(applyTheme("custom"));
+      AsyncStorage.setItem(CUSTOM_THEME_STORAGE_KEY, JSON.stringify(item)).catch(() => {});
+      if (item.id) {
+        AsyncStorage.setItem(ACTIVE_CUSTOM_THEME_ID_KEY, item.id).catch(() => {});
+      } else {
+        AsyncStorage.removeItem(ACTIVE_CUSTOM_THEME_ID_KEY).catch(() => {});
+      }
+    },
+    [dispatch, selected]
+  );
+
+  const customThemeTiles = useMemo(() => {
+    const items = [...savedCustomThemes];
+    const activeId = customThemeConfig?.id || activeCustomId;
+    const hasUnsavedActive =
+      selected === "custom" &&
+      customThemeConfig &&
+      (!activeId || !items.some((t) => t.id === activeId));
+    if (hasUnsavedActive) {
+      items.push({
+        ...customThemeConfig,
+        id: customThemeConfig.id || "__active_custom__",
+        name: customThemeConfig.name || STRINGS.reader_theme_custom || "Custom",
+      });
+    }
+    return items
+      .map((item) => {
+        const record = buildCustomReaderTheme(item);
+        if (!record) return null;
+        const isCurrent =
+          selected === "custom" &&
+          (item.id === "__active_custom__"
+            ? !activeId || !savedCustomThemes.some((t) => t.id === activeId)
+            : item.id === activeId);
+        return {
+          key: item.id,
+          item,
+          record,
+          label: item.name || STRINGS.reader_theme_custom || "Custom",
+          isSelected: isCurrent,
+        };
+      })
+      .filter(Boolean);
+  }, [savedCustomThemes, customThemeConfig, activeCustomId, selected]);
 
   const labelFor = (option) => themeLabel(option, language, STRINGS);
 
@@ -142,6 +234,41 @@ const Themes = ({ navigation }) => {
                 />
               </View>
             ))}
+
+            {customThemeTiles.map(({ key, item, record, label, isSelected }) => (
+              <View key={key} style={{ width: `${100 / columns}%`, padding: space.xs }}>
+                <ThemeTile
+                  theme={record}
+                  label={label}
+                  selected={isSelected}
+                  onPress={() => applyCustomThemeItem(item)}
+                />
+              </View>
+            ))}
+
+            <View style={{ width: `${100 / columns}%`, padding: space.xs }}>
+              <Pressable
+                onPress={() => navigation.navigate("ThemeBuilder")}
+                accessibilityRole="button"
+                accessibilityLabel={STRINGS.create_theme || "Create Theme"}
+              >
+                <View
+                  style={[
+                    styles.createCard,
+                    {
+                      borderRadius: radii.md,
+                      borderColor: c.accent,
+                      backgroundColor: c.surface,
+                    },
+                  ]}
+                >
+                  <Icon name="add" type="material" size={32} color={c.accent} />
+                </View>
+                <CustomText style={[styles.label, { color: c.textPrimary }]}>
+                  {STRINGS.create_theme || "Create Theme"}
+                </CustomText>
+              </Pressable>
+            </View>
           </View>
         </Animated.ScrollView>
         {Indicator}
@@ -151,7 +278,11 @@ const Themes = ({ navigation }) => {
 };
 
 Themes.propTypes = {
-  navigation: PropTypes.shape({ goBack: PropTypes.func }).isRequired,
+  navigation: PropTypes.shape({
+    goBack: PropTypes.func,
+    navigate: PropTypes.func,
+    addListener: PropTypes.func,
+  }).isRequired,
 };
 
 export default Themes;

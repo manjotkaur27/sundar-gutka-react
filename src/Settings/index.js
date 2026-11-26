@@ -35,6 +35,7 @@ import RemindersComponent from "./components/reminders/reminders";
 import RevisitTutorial from "./components/revisitTutorial";
 import HideStatusBar from "./components/statusBar";
 import ThemeComponent from "./components/theme";
+import ThemeBuilderRow from "./components/themeBuilderRow";
 import TranslationComponent from "./components/translation";
 import TransliterationComponent from "./components/transliteration";
 import VishraamComponent from "./components/vishraam";
@@ -59,7 +60,7 @@ const Settings = ({ navigation, route = undefined }) => {
   const isDatabaseUpdateAvailable = useSelector((state) => state.isDatabaseUpdateAvailable);
 
   const { navigate } = navigation;
-  const { c, layout } = useTokens();
+  const { c, layout, theme } = useTokens();
   const { scrollViewProps, Indicator } = useCustomScrollbar();
   const {
     onContentSizeChange,
@@ -83,7 +84,12 @@ const Settings = ({ navigation, route = undefined }) => {
       />
       <GradientDivider />
       {isDatabaseUpdateAvailable && <DatabaseUpdateBanner navigate={navigate} />}
-      <View style={{ flex: 1, backgroundColor: c.backgroundAlt }}>
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: theme?.customGradient ? "transparent" : c.backgroundAlt,
+        }}
+      >
         <Animated.ScrollView
           showsVerticalScrollIndicator={showsVerticalScrollIndicator}
           scrollEventThrottle={scrollEventThrottle}
@@ -103,6 +109,7 @@ const Settings = ({ navigation, route = undefined }) => {
             <TransliterationComponent />
             <TranslationComponent />
             <ThemeComponent navigate={navigate} />
+            <ThemeBuilderRow navigate={navigate} />
             <HideStatusBar />
             <AutoScroll />
             <KeepAwake />

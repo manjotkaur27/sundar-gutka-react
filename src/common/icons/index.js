@@ -40,3 +40,4 @@ export { default as PersonIcon } from "./PersonIcon";
 export { default as DragHandleIcon } from "./DragHandleIcon";
 export { default as EyeIcon } from "./EyeIcon";
 export { default as PinIcon } from "./PinIcon";
+export { default as PencilIcon } from "./PencilIcon";

@@ -19,7 +19,7 @@ const createStyles = (theme) => ({
     // The bani list keeps its OWN ground — the navy this screen had before the
     // token migration. Only the ground: every other colour here still comes
     // from the semantic roles. See theme/screenPalettes.js.
-    backgroundColor: paletteFor("baniList", theme).surface,
+    backgroundColor: theme?.customGradient ? "transparent" : paletteFor("baniList", theme).surface,
     paddingTop: theme.spacing.sm,
     paddingBottom: theme.spacing.sm,
     alignItems: "center",
@@ -129,7 +129,7 @@ const createStyles = (theme) => ({
   // The All Banis / Folders switch. Full-bleed: the tab bar carries its own bottom rule and sits flush against
   // the list, so an inset here would leave the rule short of the screen edge.
   tabs: {
-    backgroundColor: paletteFor("baniList", theme).surface,
+    backgroundColor: theme?.customGradient ? "transparent" : paletteFor("baniList", theme).surface,
   },
 });
 

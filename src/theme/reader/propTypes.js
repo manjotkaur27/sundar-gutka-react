@@ -23,6 +23,7 @@ const readerThemeShape = PropTypes.shape({
     imageOpacity: PropTypes.number,
     imageRepeat: PropTypes.string,
     imageSize: PropTypes.string,
+    gradientCss: PropTypes.string,
   }).isRequired,
   text: PropTypes.shape({
     gurbani: colorSlot.isRequired,

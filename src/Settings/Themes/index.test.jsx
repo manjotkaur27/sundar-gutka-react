@@ -12,8 +12,11 @@ import ThemePreview from "./ThemePreview";
 
 import Themes from "./index";
 
+jest.mock("react-native-linear-gradient", () => "LinearGradient");
+
 jest.mock("@common/actions", () => ({
   applyTheme: jest.fn((value) => ({ type: "SET_THEME", value })),
+  setCustomTheme: jest.fn((value) => ({ type: "SET_CUSTOM_THEME", value })),
 }));
 
 // The shared @common mock covers SafeArea, StatusBarComponent and the common
@@ -36,6 +39,7 @@ jest.mock("@common", () => {
       default: "System default",
       light: "Light",
       dark: "Dark",
+      create_theme: "Create Theme",
     },
   };
 });
@@ -46,7 +50,7 @@ const { applyTheme } = require("@common/actions");
 // themeOptions(MERGED) on its own would see only the two the app ships with.
 const MERGED = mergeThemeRegistry({ themes: remoteThemeRows });
 
-const navigation = { goBack: jest.fn() };
+const navigation = { goBack: jest.fn(), navigate: jest.fn() };
 const open = () => render(<Themes navigation={navigation} />);
 
 // System, Light and Dark come first; the designed themes follow.
@@ -102,6 +106,12 @@ describe("Theme picker", () => {
       expect(selected[0].props.accessibilityLabel).toMatch(label);
       unmount();
     });
+  });
+
+  it("navigates to ThemeBuilder when Create Theme is pressed", () => {
+    const { getByRole } = open();
+    fireEvent.press(getByRole("button", { name: "Create Theme" }));
+    expect(navigation.navigate).toHaveBeenCalledWith("ThemeBuilder");
   });
 });
 

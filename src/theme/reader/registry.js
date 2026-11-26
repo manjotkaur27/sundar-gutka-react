@@ -1,4 +1,5 @@
 import { AA_CONTRAST, contrastRatio } from "./contrast";
+import { buildCustomReaderTheme } from "./customTheme";
 import defineReaderTheme, { ALLOWED_SHAPE } from "./schema";
 import { READER_THEMES, READER_THEMES_BY_ID } from "./themes";
 
@@ -118,7 +119,7 @@ export const defineRemoteTheme = (sanitized) => {
  * @param {{ themes?: object[] }|null|undefined} remoteThemes the persisted slice.
  * @returns {{ list: object[], byId: Record<string, object> }}
  */
-export const mergeThemeRegistry = (remoteThemes) => {
+export const mergeThemeRegistry = (remoteThemes, customThemeConfig = null) => {
   const byId = { ...READER_THEMES_BY_ID };
   const rows = Array.isArray(remoteThemes?.themes) ? remoteThemes.themes : [];
   rows.forEach((row) => {
@@ -131,6 +132,12 @@ export const mergeThemeRegistry = (remoteThemes) => {
     const record = defineRemoteTheme(sanitized);
     if (record) byId[sanitized.id] = record;
   });
+  if (customThemeConfig) {
+    const customRecord = buildCustomReaderTheme(customThemeConfig);
+    if (customRecord) {
+      byId.custom = customRecord;
+    }
+  }
   const list = Object.values(byId).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
   return { list, byId };
 };

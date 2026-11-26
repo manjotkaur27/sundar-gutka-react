@@ -33,6 +33,7 @@ import PothiReaderScreen from "../Pothi/PothiReaderScreen";
 import ReaderScreen from "../ReaderScreen";
 import Settings from "../Settings";
 import ReminderOptions from "../Settings/components/reminders/ReminderOptions";
+import ThemeBuilder from "../Settings/ThemeBuilder";
 import Themes from "../Settings/Themes";
 import SevaScreen from "../SevaScreen";
 import SevaMeansScreen from "../SevaScreen/SevaMeansScreen";
@@ -49,6 +50,7 @@ import navigationThemeFor from "./navigationTheme";
 const SettingsScreen = withScreenRoles(Settings, "settings");
 const ReminderOptionsScreen = withScreenRoles(ReminderOptions, "settings");
 const ThemesScreen = withScreenRoles(Themes, "settings");
+const ThemeBuilderScreen = withScreenRoles(ThemeBuilder, "settings");
 const EditBaniOrderScreen = withScreenRoles(EditBaniOrder, "settings");
 const DatabaseUpdate = withScreenRoles(DatabaseUpdateScreen, "settings");
 const ManageDownloadsScreen = withScreenRoles(ManageDownloads, "settings");
@@ -278,6 +280,11 @@ const Navigation = () => {
             options={{ headerShown: false }}
           />
           <Stack.Screen name="Themes" component={ThemesScreen} options={{ headerShown: false }} />
+          <Stack.Screen
+            name="ThemeBuilder"
+            component={ThemeBuilderScreen}
+            options={{ headerShown: false }}
+          />
           {/* Declared here rather than switched off at runtime: the stack
               defaults to headerShown:true, so a screen that renders its own
               header must opt out. Doing it in an effect lets the native bar paint

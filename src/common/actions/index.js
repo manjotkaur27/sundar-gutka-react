@@ -54,6 +54,11 @@ export const setTheme = (value) => {
   return { type: actionTypes.SET_THEME, value };
 };
 
+export const setCustomTheme = (value) => ({
+  type: actionTypes.SET_CUSTOM_THEME,
+  value,
+});
+
 export const toggleAutoScroll = (value) => {
   trackSettingEvent(constant.AUTO_SCROLL, value);
   return { type: actionTypes.TOGGLE_AUTO_SCROLL, value };
@@ -473,7 +478,7 @@ export const applyTheme = (value) => (dispatch, getState) => {
   const state = getState();
   // The MERGED registry: a theme served by the backend behaves exactly as a
   // bundled one does.
-  const registry = mergeThemeRegistry(state.remoteThemes).byId;
+  const registry = mergeThemeRegistry(state.remoteThemes, state.customThemeConfig).byId;
   const record = registry[value];
 
   // The Bani font is re-applied on EVERY selection, and deliberately not

@@ -132,7 +132,7 @@ const DashboardScreen = () => {
     }, [])
   );
 
-  const bg = c.backgroundAlt;
+  const bg = theme?.customGradient ? "transparent" : c.backgroundAlt;
   const visibleSections = layout.order.filter(
     (key) => !layout.hidden.includes(key) && SECTION_REGISTRY[key]
   );

@@ -30,7 +30,7 @@ import useSignedOutPothiHint from "./hooks/useSignedOutPothiHint";
 // DraggableFlatList — dragging a bundled folder would imply an order that is
 // not the user's to change and that nothing would persist.
 const PothiList = ({ baniListData, onOpenPothi, onCreatePress, onPinLimit, active = true }) => {
-  const { c, space, layout } = useTokens();
+  const { c, space, layout, theme } = useTokens();
   // The same ground the bani list draws on, so the two tabs are one surface.
   const ground = useScreenPalette("baniList").surface;
   const dispatch = useDispatch();
@@ -256,13 +256,15 @@ const PothiList = ({ baniListData, onOpenPothi, onCreatePress, onPinLimit, activ
   return (
     // DraggableFlatList needs a gesture root with a real height. Without one the
     // list renders but neither scrolls nor drags — exactly how this behaved.
-    <GestureHandlerRootView style={{ flex: 1, backgroundColor: ground }}>
+    <GestureHandlerRootView
+      style={{ flex: 1, backgroundColor: theme?.customGradient ? "transparent" : ground }}
+    >
       <PullToRefresh
         atTop={atTop}
         enabled={signedIn && !dragging}
         gestureRef={pullRef}
         onRefresh={onRefresh}
-        surface={ground}
+        surface={theme?.customGradient ? "transparent" : ground}
       >
         <DraggableFlatList
           data={mine}

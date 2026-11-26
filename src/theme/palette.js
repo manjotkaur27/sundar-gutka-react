@@ -206,4 +206,73 @@ export const brandMarks = {
   readerProgress: { track: "#E0E0E0", fill: "#113979" },
 };
 
-export default { neutral, navy, accent, red, green, gold, vishraam, brandMarks };
+export const themeBuilderPresets = {
+  solid: [
+    { label: "Dark", hex: neutral[950] },
+    { label: "Black", hex: neutral[1000] },
+    { label: "Navy", hex: "#0F1E36" },
+    { label: "Parchment", hex: "#FAF6ED" },
+    { label: "Cream", hex: "#F5EFEB" },
+    { label: "Kesari", hex: "#2D1E12" },
+  ],
+  gradient: [
+    { label: "Midnight", stops: ["#0F1E36", "#1E293B"] },
+    { label: "Charcoal", stops: ["#232526", "#0F0F0F"] },
+    { label: "Warm Kesari", stops: ["#3E1E0E", "#180E07"] },
+    { label: "Parchment Fade", stops: ["#FAF6ED", "#EAE0D0"] },
+    { label: "Royal Indigo", stops: ["#1A2A4A", "#0D1527"] },
+  ],
+};
+
+export const hueRainbowStops = [
+  "#FF0000",
+  "#FF7F00",
+  "#FFFF00",
+  "#00FF00",
+  "#00FFFF",
+  "#0000FF",
+  "#8B00FF",
+  "#FF0000",
+];
+
+export const colorPickerPalette = [
+  "#131416",
+  "#000000",
+  "#0F1E36",
+  "#1E293B",
+  "#1C3D5A",
+  "#0D4F9C",
+  "#1A6639",
+  "#2C9658",
+  "#3E1E0E",
+  "#4A2810",
+  "#8A5F14",
+  "#D35400",
+  "#FAF6ED",
+  "#F5EFEB",
+  "#E2E8F1",
+  "#FFFFFF",
+];
+
+export const previewContrast = {
+  lightText: "#111827",
+  lightMuted: "#4B5563",
+  darkText: "#F9FAFB",
+  darkMuted: "#9CA3AF",
+  defaultBackground: "#1A1D24",
+};
+
+export default {
+  neutral,
+  navy,
+  accent,
+  red,
+  green,
+  gold,
+  vishraam,
+  brandMarks,
+  themeBuilderPresets,
+  hueRainbowStops,
+  colorPickerPalette,
+  previewContrast,
+};

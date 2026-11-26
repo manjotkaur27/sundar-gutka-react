@@ -42,6 +42,7 @@ const ALLOWED_SHAPE = {
     imageOpacity: true,
     imageRepeat: true,
     imageSize: true,
+    gradientCss: true,
   },
   text: {
     gurbani: { color: true, shadow: true },

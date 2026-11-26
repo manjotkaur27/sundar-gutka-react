@@ -50,7 +50,7 @@ const ScreenHeader = ({
   showBorder = true,
   testID = undefined,
 }) => {
-  const { c, space, layout } = useTokens();
+  const { c, space, layout, theme } = useTokens();
   // A foldable gives back whatever of the fixed clearance its cutout does not
   // need; null everywhere else, which keeps the fixed clearance. See
   // deviceForm.js.
@@ -77,7 +77,7 @@ const ScreenHeader = ({
     <View
       testID={testID}
       style={{
-        backgroundColor: c[surface] ?? surface,
+        backgroundColor: theme?.customGradient ? "transparent" : c[surface] ?? surface,
         paddingTop:
           foldableInsetTop === null
             ? layout.header.topClearance
