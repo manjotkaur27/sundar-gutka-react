@@ -32,7 +32,6 @@ import ThemeProvider from "./src/common/context/ThemeProvider";
 import useOfflinePlaybackGuard from "./src/common/hooks/useOfflinePlaybackGuard";
 import useOfflineSyncToast from "./src/common/hooks/useOfflineSyncToast";
 import useOnboardingTrigger from "./src/common/hooks/useOnboardingTrigger";
-import usePauseAudioOnExit from "./src/common/hooks/usePauseAudioOnExit";
 import usePothiSync from "./src/common/hooks/usePothiSync";
 import useReminderRearm from "./src/common/hooks/useReminderRearm";
 import useSsoSession from "./src/common/hooks/useSsoSession";
@@ -70,7 +69,6 @@ const GlobalServices = () => {
   useGlobalDownloadManager();
   useStorageMigration();
   useOfflinePlaybackGuard();
-  usePauseAudioOnExit();
   useOnboardingTrigger();
   useOfflineSyncToast();
   useReminderRearm();

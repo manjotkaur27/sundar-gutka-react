@@ -16,48 +16,77 @@ import {
   STRINGS,
 } from "@common";
 
+const MIN_SPEED = 1;
+const MAX_SPEED = 100;
+const SPEED_PRESETS = [20, 40, 70, 90, 100];
+
+const clampSpeed = (value) => {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return constant.DEFAULT_SPEED;
+  return Math.min(MAX_SPEED, Math.max(MIN_SPEED, Math.round(num)));
+};
+
 const localStyles = StyleSheet.create({
   outerContainer: {
     width: "100%",
     maxWidth: 500,
-    borderRadius: 24,
-    paddingHorizontal: 20,
-    paddingVertical: 14,
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.25,
     shadowRadius: 8,
     elevation: 8,
   },
-  row: {
+  mainRow: {
     flexDirection: "row",
     alignItems: "center",
-    height: 48,
+    gap: 10,
+  },
+  playPauseButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
   },
   sliderWrapper: {
     flex: 1,
-    marginHorizontal: 16,
     justifyContent: "center",
   },
   sliderTrack: {
-    height: 2,
-    borderRadius: 1,
+    height: 3,
+    borderRadius: 1.5,
   },
   sliderThumb: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
     // No shadow, and the fill comes from the theme at the call site.
-    //
-    // The dot and the filled track are the SAME white (`c.onPrimary`), but a
-    // black shadow under a 12pt dot darkened its edges enough that it read as a
-    // duller grey than the track it sits on. There is nothing for it to lift off
-    // either — the bar behind it is one solid fill.
   },
   currentValueText: {
-    fontSize: 16,
-    fontWeight: "normal",
-    minWidth: 36,
-    textAlign: "right",
+    fontSize: 15,
+    fontWeight: "600",
+    minWidth: 28,
+    textAlign: "center",
+  },
+  presetsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6,
+    marginTop: 6,
+  },
+  presetPill: {
+    flex: 1,
+    paddingVertical: 4,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  presetText: {
+    fontSize: 12,
+    fontWeight: "600",
   },
 });
 
@@ -80,11 +109,12 @@ const AutoScrollComponent = ({
   // choice forward: this bani's own value if it had one, else whatever was
   // last chosen anywhere. Nothing writes it any more.
   const legacySpeeds = useSelector((state) => state.autoScrollSpeedObj) ?? {};
-  const savedSpeed =
+  const savedSpeed = clampSpeed(
     autoScrollSpeed ??
-    legacySpeeds[shabadID] ??
-    Object.values(legacySpeeds).pop() ??
-    constant.DEFAULT_SPEED;
+      legacySpeeds[shabadID] ??
+      Object.values(legacySpeeds).pop() ??
+      constant.DEFAULT_SPEED
+  );
 
   const [sliderValue, setSliderValue] = useState(savedSpeed);
   const dispatch = useDispatch();
@@ -130,7 +160,7 @@ const AutoScrollComponent = ({
 
   const handleSlidingComplete = useCallback(
     (valueArr) => {
-      const val = Math.floor(valueArr[0]);
+      const val = clampSpeed(valueArr[0]);
       dispatch(actions.setAutoScrollSpeed(val));
       trackReaderEvent("autoScrollSpeed", val);
       onActivity?.();
@@ -148,46 +178,45 @@ const AutoScrollComponent = ({
     onActivity?.();
   }, [onActivity]);
 
+  const handleSelectPreset = useCallback(
+    (preset) => {
+      const val = clampSpeed(preset);
+      setSliderValue(val);
+      dispatch(actions.setAutoScrollSpeed(val));
+      trackReaderEvent("autoScrollSpeed", val);
+      onActivity?.();
+    },
+    [dispatch, onActivity]
+  );
+
   const barBg = theme.c.primary;
   const textColor = theme.c.onPrimary;
 
   return (
     <View
-      style={[localStyles.outerContainer, { backgroundColor: barBg, shadowColor: theme.c.shadow }]}
+      style={[
+        localStyles.outerContainer,
+        { backgroundColor: withAlpha(barBg, 0.94), shadowColor: theme.c.shadow },
+      ]}
     >
-      <View style={localStyles.row}>
-        {/* Play/Pause */}
-        <Pressable
-          onPress={isPaused ? handlePlay : handlePause}
-          hitSlop={8}
-          accessibilityLabel={isPaused ? STRINGS.AUTO_SCROLL_PLAY : STRINGS.AUTO_SCROLL_PAUSE}
-        >
-          <Icon name={isPaused ? "play-arrow" : "pause"} color={textColor} size={24} />
-        </Pressable>
+      <View style={localStyles.mainRow}>
+        <CustomText style={[localStyles.currentValueText, { color: textColor }]}>
+          {sliderValue}
+        </CustomText>
 
         {/* Slider */}
         <View style={localStyles.sliderWrapper}>
           <Slider
             value={sliderValue}
-            minimumValue={1}
-            maximumValue={100}
+            minimumValue={MIN_SPEED}
+            maximumValue={MAX_SPEED}
             step={1}
             onValueChange={(val) => {
-              setSliderValue(Math.floor(val[0]));
+              setSliderValue(clampSpeed(val[0]));
               onActivity?.();
             }}
             onSlidingComplete={handleSlidingComplete}
             thumbStyle={localStyles.sliderThumb}
-            // The library's own prop, NOT a backgroundColor in `thumbStyle`.
-
-            // It renders the thumb as { backgroundColor: thumbTintColor, ...thumbStyle },
-
-            // so an ARRAY passed as thumbStyle spreads to { 0: ..., 1: ... } and the
-
-            // colour inside it is silently dropped — leaving the default #343434,
-
-            // which is why the dot stayed blackish grey.
-
             thumbTintColor={textColor}
             trackStyle={localStyles.sliderTrack}
             minimumTrackTintColor={textColor}
@@ -195,10 +224,43 @@ const AutoScrollComponent = ({
           />
         </View>
 
-        {/* Current Speed Value */}
-        <CustomText style={[localStyles.currentValueText, { color: textColor }]}>
-          {sliderValue}
-        </CustomText>
+        {/* Play/Pause */}
+        <Pressable
+          onPress={isPaused ? handlePlay : handlePause}
+          hitSlop={8}
+          style={[
+            localStyles.playPauseButton,
+            { backgroundColor: withAlpha(theme.c.onPrimary, 0.16) },
+          ]}
+          accessibilityLabel={isPaused ? STRINGS.AUTO_SCROLL_PLAY : STRINGS.AUTO_SCROLL_PAUSE}
+        >
+          <Icon name={isPaused ? "play-arrow" : "pause"} color={textColor} size={20} />
+        </Pressable>
+      </View>
+
+      {/* Quick Presets */}
+      <View style={localStyles.presetsRow}>
+        {SPEED_PRESETS.map((preset) => {
+          const isActive = sliderValue === preset;
+          return (
+            <Pressable
+              key={preset}
+              onPress={() => handleSelectPreset(preset)}
+              style={[
+                localStyles.presetPill,
+                {
+                  backgroundColor: isActive ? textColor : withAlpha(theme.c.onPrimary, 0.14),
+                },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`${preset}`}
+            >
+              <CustomText style={[localStyles.presetText, { color: isActive ? barBg : textColor }]}>
+                {preset}
+              </CustomText>
+            </Pressable>
+          );
+        })}
       </View>
     </View>
   );

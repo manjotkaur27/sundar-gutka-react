@@ -976,6 +976,88 @@ describe("Reader", () => {
     // Should dispatch setPosition on unmount if element ID is set
     expect(mockDispatch).toHaveBeenCalled();
   });
+
+  it("clears saved position when reaching the end of the bani (scroll-elementId-null)", async () => {
+    const { getByTestId, unmount } = render(
+      <Reader navigation={mockNavigation} route={mockRoute} />
+    );
+
+    await waitFor(() => {
+      expect(getByTestId("webview")).toBeTruthy();
+    });
+
+    const webview = getByTestId("webview");
+    act(() => {
+      webview.props.onMessage({ nativeEvent: { data: "scroll-elementId-null" } });
+    });
+
+    mockDispatch.mockClear();
+    unmount();
+
+    expect(mockDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "SET_POSITION",
+        value: { 123: null },
+      })
+    );
+  });
+
+  it("saves scroll position on navigation blur event", async () => {
+    const blurCallbacks = [];
+    const navWithBlur = {
+      ...mockNavigation,
+      addListener: jest.fn((event, cb) => {
+        if (event === "blur") blurCallbacks.push(cb);
+        return () => {};
+      }),
+    };
+
+    const { getByTestId } = render(<Reader navigation={navWithBlur} route={mockRoute} />);
+
+    await waitFor(() => {
+      expect(getByTestId("webview")).toBeTruthy();
+    });
+
+    const webview = getByTestId("webview");
+    act(() => {
+      webview.props.onMessage({ nativeEvent: { data: "scroll-elementId-element999|seq-12" } });
+    });
+
+    mockDispatch.mockClear();
+    act(() => {
+      blurCallbacks.forEach((cb) => cb());
+    });
+
+    expect(mockDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "SET_POSITION",
+        value: { 123: "element999" },
+      })
+    );
+  });
+
+  it("saves scroll position when app becomes inactive (iOS force-quit path)", async () => {
+    const { getByTestId } = render(<Reader navigation={mockNavigation} route={mockRoute} />);
+
+    await waitFor(() => {
+      expect(getByTestId("webview")).toBeTruthy();
+    });
+
+    const webview = getByTestId("webview");
+    await act(async () => {
+      webview.props.onMessage({ nativeEvent: { data: "scroll-elementId-element555" } });
+    });
+
+    const changeListeners = mockAppStateListeners.filter((l) => l.event === "change");
+    const latestListener = changeListeners[changeListeners.length - 1];
+    mockDispatch.mockClear();
+
+    await act(async () => {
+      latestListener.callback("inactive");
+    });
+
+    expect(mockDispatch).toHaveBeenCalled();
+  });
 });
 
 // Cleanup after all tests

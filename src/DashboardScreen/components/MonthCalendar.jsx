@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import React, { useState, useCallback, useRef, useMemo } from "react";
 import { View, Pressable, StyleSheet, PanResponder } from "react-native";
 import Svg, { Circle } from "react-native-svg";
+import { useDispatch, useSelector } from "react-redux";
 import { hexToRgb } from "@theme/colorUtils";
 import PropTypes from "prop-types";
 import { weekdayNarrowRow, formatMonthYear } from "@common/dateLocale";
@@ -8,16 +9,22 @@ import { ChevronLeftIcon, ChevronRight } from "@common/icons";
 import {
   CustomText,
   STRINGS,
+  actions,
   constant,
-  logError,
   showInfoToast,
   trackDashboardEvent,
 } from "@common";
-import { getDailyActivity, getOrCreateSummary } from "../../database/analytics";
+import { getDailyActivity } from "../../database/analytics";
 import { dayQualifies } from "../../services/streakDays";
 import useDashboardTheme from "./dashboardTheme";
 import DayDetailModal from "./DayDetailModal";
 import MonthYearPickerModal from "./MonthYearPickerModal";
+import {
+  NANAKSHAHI_WEEKDAYS,
+  buildNanakshahiWeekRows,
+  getCurrentNanakshahiYM,
+  getNanakshahiMonthInfo,
+} from "./nanakshahiCalendar";
 import SectionError from "./SectionError";
 import SkeletonBlock from "./SkeletonBlock";
 import useAsyncSection from "./useAsyncSection";
@@ -108,8 +115,21 @@ const styles = StyleSheet.create({
   // touch itself — without it a tap that lands on an empty month gives no
   // sign it registered.
   navBtnPressed: { opacity: 0.45 },
-  monthText: { fontSize: 20, fontWeight: "600" },
-  daysCount: { fontSize: 13, flexShrink: 1, marginLeft: 8 },
+  monthText: { fontSize: 19, fontWeight: "600" },
+  nsSwitchWrap: { alignItems: "center", flexShrink: 0, marginLeft: 6 },
+  nsSwitchTrack: {
+    width: 38,
+    height: 22,
+    borderRadius: 11,
+    padding: 2,
+    justifyContent: "center",
+  },
+  nsSwitchThumb: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+  },
+  nsSwitchLabel: { fontSize: 10, fontWeight: "600", marginTop: 2 },
   weekRow: { flexDirection: "row", marginBottom: 4 },
   cell: { flex: 1, alignItems: "center", paddingVertical: 2 },
   dayLabel: { fontSize: 12, fontWeight: "500", paddingVertical: 4 },
@@ -125,11 +145,15 @@ const styles = StyleSheet.create({
   // comment on DayMarker for why that clipped the circles).
   dayMarkerSvg: { position: "absolute", top: 0, left: 0 },
   dayNum: { fontSize: 13 },
-  emptyNote: { fontSize: 12, textAlign: "center", marginTop: 12 },
-  legend: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 14 },
+  legend: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: 14,
+  },
+  legendLeft: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 },
   legendText: { fontSize: 11 },
   legendBox: { width: 14, height: 14, borderRadius: 4 },
-  legendDot: { width: 14, height: 14, marginLeft: 8 },
 });
 
 // Every ring/fill state for a day cell (heat fill, today's accent ring, missed
@@ -226,8 +250,13 @@ const MonthCalendar = ({ refreshKey = 0 }) => {
   const todayStr = getTodayStr();
   const curYM = getLocalYM();
 
+  const dispatch = useDispatch();
+  const showNanakshahi = useSelector((state) => Boolean(state.isNanakshahiCalendar));
   const [year, setYear] = useState(curYM.year);
   const [month, setMonth] = useState(curYM.month);
+  const initNsYM = getCurrentNanakshahiYM();
+  const [nsYear, setNsYear] = useState(initNsYM.nsYear);
+  const [nsMonth, setNsMonth] = useState(initNsYM.nsMonth);
   const [activityMap, setActivityMap] = useState({});
   const [modalDate, setModalDate] = useState(null);
   const [modalVisible, setModalVisible] = useState(false);
@@ -236,23 +265,28 @@ const MonthCalendar = ({ refreshKey = 0 }) => {
   // actually has to fit in. A hard-coded 36 overflowed its cell on narrow phones
   // (7 columns share the card width) and looked lost on wide ones.
   const [gridWidth, setGridWidth] = useState(0);
-  // Defaults to false (suppressed) until the summary resolves — a brand-new
-  // user must never see "missed" marks for days before they installed the
-  // app, even briefly. An existing user just sees them pop in a beat later.
-  const [hasEverBeenActive, setHasEverBeenActive] = useState(false);
+
+  const nsMonthInfo = useMemo(
+    () => (showNanakshahi ? getNanakshahiMonthInfo(nsYear, nsMonth) : null),
+    [showNanakshahi, nsYear, nsMonth]
+  );
+
+  const nsRows = useMemo(
+    () => (nsMonthInfo ? buildNanakshahiWeekRows(nsMonthInfo.days) : []),
+    [nsMonthInfo]
+  );
 
   // The PanResponder below is created once, so its handlers must read the latest
   // year/month from a ref (not a stale closure). Without this, the captured
   // forward-guard stayed false from first render and forward swipes never worked.
-  const ymRef = useRef({ year, month });
-  ymRef.current = { year, month };
+  const ymRef = useRef({ year, month, showNanakshahi, nsYear, nsMonth });
+  ymRef.current = { year, month, showNanakshahi, nsYear, nsMonth };
 
   // First day activity data can exist for — see constant.DASHBOARD_HISTORY_FLOOR.
   // It bounds the "missed" marker AND how far back the calendar can be browsed:
   // the back arrow is withdrawn at the floor and the swipe is guarded, since
   // every earlier month is necessarily empty.
   const { year: floorYear, month: floorMonth } = constant.DASHBOARD_HISTORY_FLOOR;
-  const historyStart = `${floorYear}-${String(floorMonth).padStart(2, "0")}-01`;
 
   // True when the calendar is already showing the earliest month there is any
   // history for, so there is nothing further back to reach.
@@ -267,7 +301,12 @@ const MonthCalendar = ({ refreshKey = 0 }) => {
   const isFutureMonth = year > todayYear || (year === todayYear && month > todayMonth);
 
   const prevMonth = useCallback(() => {
-    const { year: y, month: m } = ymRef.current;
+    const { year: y, month: m, showNanakshahi: isNs, nsMonth: nm } = ymRef.current;
+    if (isNs) {
+      setNsYear((yy) => (nm === 1 ? yy - 1 : yy));
+      setNsMonth((mm) => (mm === 1 ? 12 : mm - 1));
+      return;
+    }
     // Guarded HERE, not just on the arrow: the horizontal swipe calls this too,
     // so hiding the control alone would still let a drag cross the floor.
     if (y === floorYear && m === floorMonth) return;
@@ -276,26 +315,35 @@ const MonthCalendar = ({ refreshKey = 0 }) => {
   }, [floorYear, floorMonth]);
 
   const nextMonth = useCallback(() => {
-    const { month: m } = ymRef.current;
+    const { month: m, showNanakshahi: isNs, nsMonth: nm } = ymRef.current;
+    if (isNs) {
+      setNsYear((yy) => (nm === 12 ? yy + 1 : yy));
+      setNsMonth((mm) => (mm === 12 ? 1 : mm + 1));
+      return;
+    }
     setYear((yy) => (m === 12 ? yy + 1 : yy));
     setMonth((mm) => (mm === 12 ? 1 : mm + 1));
   }, []);
 
-  const loadActivity = useCallback(async (y, m) => {
-    const rows = await getDailyActivity(y, m);
+  const loadActivity = useCallback(async (monthsToLoad) => {
+    const allRows = await Promise.all(
+      monthsToLoad.map(({ year: y, month: m }) => getDailyActivity(y, m))
+    );
     const map = {};
-    rows.forEach((r) => {
+    allRows.flat().forEach((r) => {
       map[r.date] = r;
     });
     setActivityMap(map);
   }, []);
 
-  const task = useCallback(
-    () => loadActivity(year, month),
+  const task = useCallback(() => {
+    if (showNanakshahi && nsMonthInfo) {
+      return loadActivity(nsMonthInfo.gregorianMonths);
+    }
+    return loadActivity([{ year, month }]);
     // refreshKey isn't read above but forces a refetch on screen focus.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [loadActivity, year, month, refreshKey]
-  );
+  }, [loadActivity, year, month, showNanakshahi, nsMonthInfo, refreshKey]);
   const { loading, error, retry } = useAsyncSection(task);
 
   // Lifetime activity check (independent of the month being viewed) — used to
@@ -306,17 +354,7 @@ const MonthCalendar = ({ refreshKey = 0 }) => {
   // unmounted) when you navigate away, so a one-time check taken before any
   // real activity existed would otherwise latch "false" for the rest of the
   // session even after the user has since built up history.
-  useEffect(() => {
-    let active = true;
-    getOrCreateSummary()
-      .then((s) => {
-        if (active) setHasEverBeenActive((s?.total_days_active ?? 0) > 0);
-      })
-      .catch(logError);
-    return () => {
-      active = false;
-    };
-  }, [refreshKey]);
+  // Lifetime activity check removed (no missed markers shown).
 
   // Swipe left/right to change month (design: monthly calendar swipable).
   const panResponder = useRef(
@@ -330,9 +368,8 @@ const MonthCalendar = ({ refreshKey = 0 }) => {
     })
   ).current;
 
-  const handleDayPress = useCallback(
-    (d) => {
-      const dateStr = `${year}-${String(month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  const handleDatePress = useCallback(
+    (dateStr) => {
       // Every tap, including the two that open nothing — see the same call on
       // the streak strip, which shares this event and differs only by surface.
       trackDashboardEvent("day_tapped", {
@@ -351,16 +388,47 @@ const MonthCalendar = ({ refreshKey = 0 }) => {
       setModalDate(dateStr);
       setModalVisible(true);
     },
-    [year, month, activityMap, todayStr]
+    [activityMap, todayStr]
   );
+
+  const handleDayPress = useCallback(
+    (d) => {
+      const dateStr = `${year}-${String(month).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      handleDatePress(dateStr);
+    },
+    [year, month, handleDatePress]
+  );
+
+  const toggleNanakshahi = useCallback(() => {
+    const next = !showNanakshahi;
+    if (next) {
+      const isCurrentMonth = year === curYM.year && month === curYM.month;
+      const refDate = isCurrentMonth ? new Date() : new Date(year, month - 1, 15);
+      const synced = getCurrentNanakshahiYM(refDate);
+      setNsYear(synced.nsYear);
+      setNsMonth(synced.nsMonth);
+    }
+    dispatch(actions.toggleNanakshahiCalendar(next));
+  }, [dispatch, showNanakshahi, year, month, curYM.year, curYM.month]);
 
   const monthYearLabel = formatMonthYear(new Date(year, month - 1, 1));
   const rows = buildWeekRows(year, month);
 
-  const activeDaysCount = useMemo(
-    () => Object.values(activityMap).filter(dayQualifies).length,
-    [activityMap]
-  );
+  const activeDaysCount = useMemo(() => {
+    if (showNanakshahi && nsMonthInfo) {
+      return nsMonthInfo.days.reduce(
+        (count, d) => (dayQualifies(activityMap[d.dateStr]) ? count + 1 : count),
+        0
+      );
+    }
+    return Object.values(activityMap).filter(dayQualifies).length;
+  }, [activityMap, showNanakshahi, nsMonthInfo]);
+
+  const isFutureNanakshahiMonth =
+    showNanakshahi &&
+    nsMonthInfo &&
+    nsMonthInfo.days.length > 0 &&
+    nsMonthInfo.days[0].dateStr > todayStr;
 
   // Circle sized to the column it must fit inside (7 across), clamped so it
   // stays tappable on a small phone and doesn't balloon on a tablet. Falls back
@@ -399,7 +467,7 @@ const MonthCalendar = ({ refreshKey = 0 }) => {
             {/* Withdrawn at the floor rather than left as a dead control. The
                 placeholder keeps the month label in the same place, so the
                 header does not shift when the arrow goes. */}
-            {atHistoryFloor ? (
+            {!showNanakshahi && atHistoryFloor ? (
               <View style={styles.navBtnPlaceholder} />
             ) : (
               <Pressable
@@ -413,18 +481,9 @@ const MonthCalendar = ({ refreshKey = 0 }) => {
                 <ChevronLeftIcon size={16} color={navColor} />
               </Pressable>
             )}
-            {/* Tap the label to jump to an arbitrary month via the date picker,
-                bounded by DASHBOARD_HISTORY_FLOOR..today (see below).
-                `flexShrink` lets it give up width to the arrows and daysCount,
-                which do not shrink.
-
-                Giving up width has to mean WRAPPING, not truncating. Capped at
-                one line it clipped to "Augus…" the moment the OS text size grew,
-                and a month you cannot read is the one thing this control exists
-                to tell you. Nothing in the header has a fixed height, so it
-                becomes "August" over "2026" and the row grows. */}
             <Pressable
               onPress={() => {
+                if (showNanakshahi) return;
                 trackDashboardEvent("month_navigated", { direction: "picker" });
                 setPickerVisible(true);
               }}
@@ -432,7 +491,9 @@ const MonthCalendar = ({ refreshKey = 0 }) => {
               style={styles.monthLabelBtn}
             >
               <CustomText style={[styles.monthText, { color: palette.brandText }]}>
-                {monthYearLabel}
+                {showNanakshahi && nsMonthInfo
+                  ? `${nsMonthInfo.monthGurmukhi} ${nsMonthInfo.yearGurmukhi}`
+                  : monthYearLabel}
               </CustomText>
             </Pressable>
             <Pressable
@@ -446,20 +507,35 @@ const MonthCalendar = ({ refreshKey = 0 }) => {
               <ChevronRight size={16} color={navColor} />
             </Pressable>
           </View>
-          {/* Suppressed only when a future month has nothing to report; a
-              future month WITH activity still shows its count. */}
-          {isFutureMonth && activeDaysCount === 0 ? null : (
-            <CustomText style={[styles.daysCount, { color: mutedText }]} numberOfLines={2}>
-              {STRINGS.formatString(
-                activeDaysCount === 1 ? STRINGS.DAY_THIS_MONTH : STRINGS.DAYS_THIS_MONTH,
-                { count: activeDaysCount }
-              )}
+          <Pressable
+            onPress={toggleNanakshahi}
+            hitSlop={8}
+            style={styles.nsSwitchWrap}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: showNanakshahi }}
+            accessibilityLabel="ਨਾਨਕਸ਼ਾਹੀ"
+          >
+            <View
+              style={[
+                styles.nsSwitchTrack,
+                {
+                  backgroundColor: showNanakshahi ? palette.flame : c.controlTrackOff,
+                  alignItems: showNanakshahi ? "flex-end" : "flex-start",
+                },
+              ]}
+            >
+              <View style={[styles.nsSwitchThumb, { backgroundColor: c.onPrimary }]} />
+            </View>
+            <CustomText
+              style={[styles.nsSwitchLabel, { color: showNanakshahi ? palette.flame : mutedText }]}
+            >
+              ਨਾਨਕਸ਼ਾਹੀ
             </CustomText>
-          )}
+          </Pressable>
         </View>
 
         <View style={styles.weekRow}>
-          {weekdayNarrowRow(false).map((l, i) => (
+          {(showNanakshahi ? NANAKSHAHI_WEEKDAYS : weekdayNarrowRow(false)).map((l, i) => (
             // eslint-disable-next-line react/no-array-index-key
             <View key={i} style={styles.cell}>
               <CustomText style={[styles.dayLabel, { color: mutedText }]}>{l}</CustomText>
@@ -485,7 +561,52 @@ const MonthCalendar = ({ refreshKey = 0 }) => {
 
         {!loading && error ? <SectionError onRetry={retry} /> : null}
 
-        {!loading && !error
+        {!loading && !error && showNanakshahi
+          ? nsRows.map((row, ri) => (
+              // eslint-disable-next-line react/no-array-index-key
+              <View key={`ns-${ri}`} style={styles.weekRow}>
+                {row.map((cell, ci) => {
+                  // eslint-disable-next-line react/no-array-index-key
+                  if (!cell) return <View key={`nse-${ci}`} style={styles.cell} />;
+                  const { dateStr, gurmukhiDay } = cell;
+                  const row2 = activityMap[dateStr];
+                  const level = intensity(row2);
+                  const isToday = dateStr === todayStr;
+                  return (
+                    <Pressable
+                      key={dateStr}
+                      style={styles.cell}
+                      onPress={() => handleDatePress(dateStr)}
+                    >
+                      <View style={[styles.dayCircle, { width: circle, height: circle }]}>
+                        <DayMarker
+                          size={circle}
+                          // eslint-disable-next-line no-nested-ternary
+                          fillColor={isToday ? todayFill : level > 0 ? heatColor(level) : null}
+                          todayColor={isToday ? accentBlue : null}
+                        />
+                        <CustomText
+                          style={[
+                            styles.dayNum,
+                            {
+                              color: isToday
+                                ? accentBlue
+                                : levelTextColor(level, c, accentBlue, mutedText),
+                            },
+                            isToday && { fontFamily: numFont },
+                          ]}
+                        >
+                          {gurmukhiDay}
+                        </CustomText>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ))
+          : null}
+
+        {!loading && !error && !showNanakshahi
           ? rows.map((row, ri) => (
               // eslint-disable-next-line react/no-array-index-key
               <View key={ri} style={styles.weekRow}>
@@ -499,12 +620,6 @@ const MonthCalendar = ({ refreshKey = 0 }) => {
                   const row2 = activityMap[dateStr];
                   const level = intensity(row2);
                   const isToday = dateStr === todayStr;
-                  const isPast = dateStr < todayStr;
-                  // A brand-new user never "missed" days before they installed the
-                  // app, and nobody missed a day the app could not have recorded —
-                  // months before historyStart are browsable but always read empty.
-                  const missed =
-                    isPast && dateStr >= historyStart && level === 0 && hasEverBeenActive;
                   return (
                     <Pressable key={d} style={styles.cell} onPress={() => handleDayPress(d)}>
                       <View style={[styles.dayCircle, { width: circle, height: circle }]}>
@@ -513,28 +628,15 @@ const MonthCalendar = ({ refreshKey = 0 }) => {
                           // eslint-disable-next-line no-nested-ternary
                           fillColor={isToday ? todayFill : level > 0 ? heatColor(level) : null}
                           todayColor={isToday ? accentBlue : null}
-                          missedColor={missed ? palette.missedFill : null}
                         />
                         <CustomText
                           style={[
                             styles.dayNum,
-                            // Today always uses the accent (matches its ring/border
-                            // colour). Otherwise: `onAccent` once the heat fill is
-                            // strong enough to read as a solid blue, the accent on a
-                            // faint one, muted on an empty one.
-                            //
-                            // The threshold is 3, not 2. `onAccent` is the contrast
-                            // partner of a FULL-strength fill; at level 2 the fill is
-                            // half-transparent and composites toward the card, so the
-                            // accent still reads better against it. It was a hardcoded
-                            // pure white, which in dark mode meant white text on a LIGHT
-                            // blue cell — invisible.
                             {
                               color: isToday
                                 ? accentBlue
                                 : levelTextColor(level, c, accentBlue, mutedText),
                             },
-                            // Today reads bolder via the real SemiBold face.
                             isToday && { fontFamily: numFont },
                           ]}
                         >
@@ -548,43 +650,29 @@ const MonthCalendar = ({ refreshKey = 0 }) => {
             ))
           : null}
 
-        {/* Months after the floor but before today are reachable and can be
-            genuinely empty, so say why rather than leaving a silent grid. A
-            future month is not "empty" — it has not happened — so it says
-            nothing at all. */}
-        {!loading && !error && !isFutureMonth && activeDaysCount === 0 ? (
-          <CustomText style={[styles.emptyNote, { color: mutedText }]}>
-            {STRINGS.NO_ACTIVITY_MONTH}
-          </CustomText>
-        ) : null}
-
-        {/* Legend: Less ▢▢▢▢ More · Missed (missed marker hidden for a user
-            who has never had any activity — it would never appear anyway) */}
+        {/* Legend: Less ▢▢▢▢ More on the left, X days this month on the right */}
         {!loading && !error ? (
           <View style={styles.legend}>
-            <CustomText style={[styles.legendText, { color: mutedText }]}>
-              {STRINGS.LESS}
-            </CustomText>
-            {[1, 2, 3, 4].map((l) => (
-              <View key={l} style={[styles.legendBox, { backgroundColor: heatColor(l) }]} />
-            ))}
-            <CustomText style={[styles.legendText, { color: mutedText }]}>
-              {STRINGS.MORE}
-            </CustomText>
-            {hasEverBeenActive ? (
-              <>
-                <View style={styles.legendDot}>
-                  <DashedCircle
-                    size={14}
-                    strokeWidth={1.3}
-                    dash="2.5 2"
-                    color={palette.missedFill}
-                  />
-                </View>
-                <CustomText style={[styles.legendText, { color: mutedText }]}>
-                  {STRINGS.MISSED}
-                </CustomText>
-              </>
+            <View style={styles.legendLeft}>
+              <CustomText style={[styles.legendText, { color: mutedText }]}>
+                {STRINGS.LESS}
+              </CustomText>
+              {[1, 2, 3, 4].map((l) => (
+                <View key={l} style={[styles.legendBox, { backgroundColor: heatColor(l) }]} />
+              ))}
+              <CustomText style={[styles.legendText, { color: mutedText }]}>
+                {STRINGS.MORE}
+              </CustomText>
+            </View>
+            {!(
+              (showNanakshahi ? isFutureNanakshahiMonth : isFutureMonth) && activeDaysCount === 0
+            ) ? (
+              <CustomText style={[styles.legendText, { color: mutedText }]}>
+                {STRINGS.formatString(
+                  activeDaysCount === 1 ? STRINGS.DAY_THIS_MONTH : STRINGS.DAYS_THIS_MONTH,
+                  { count: activeDaysCount }
+                )}
+              </CustomText>
             ) : null}
           </View>
         ) : null}

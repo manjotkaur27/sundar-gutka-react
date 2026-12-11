@@ -174,6 +174,38 @@ const bookmarkSequenceString = createReducer(null, {
   [actionTypes.SET_BOOKMARK_SEQUENCE_STRING]: (state, action) => action.value,
 });
 
+// User-saved individual Bani Tuk bookmarks, keyed by baniId: { [baniId]: [{ elementId, sequence, tukText, baniId, baniTitle, savedAt }] }
+const tukBookmarks = (state = {}, action) => {
+  switch (action.type) {
+    case actionTypes.ADD_TUK_BOOKMARK: {
+      const item = action.payload;
+      if (!item || !item.baniId || !item.elementId) return state;
+      const key = String(item.baniId);
+      const existing = Array.isArray(state[key]) ? state[key] : [];
+      const filtered = existing.filter((b) => String(b.elementId) !== String(item.elementId));
+      return {
+        ...state,
+        [key]: [item, ...filtered],
+      };
+    }
+    case actionTypes.REMOVE_TUK_BOOKMARK: {
+      const { baniId, elementId } = action.payload || {};
+      if (!baniId || !elementId) return state;
+      const key = String(baniId);
+      const existing = Array.isArray(state[key]) ? state[key] : [];
+      const next = existing.filter((b) => String(b.elementId) !== String(elementId));
+      if (next.length === 0) {
+        const copy = { ...state };
+        delete copy[key];
+        return copy;
+      }
+      return { ...state, [key]: next };
+    }
+    default:
+      return state;
+  }
+};
+
 const isReminders = createReducer(false, {
   [actionTypes.TOGGLE_REMINDERS]: (state, action) => action.value,
 });
@@ -246,6 +278,9 @@ const syncOutbox = createReducer(outbox.emptyOutbox(), {
 
 const isHeaderFooter = createReducer(false, {
   [actionTypes.TOGGLE_HEADER_FOOTER]: (state, action) => action.value,
+});
+const isNanakshahiCalendar = createReducer(false, {
+  [actionTypes.TOGGLE_NANAKSHAHI_CALENDAR]: (state, action) => Boolean(action.value),
 });
 
 const isDatabaseUpdateAvailable = createReducer(false, {
@@ -933,6 +968,7 @@ const appReducer = combineReducers({
   isSpanishTranslation,
   bookmarkPosition,
   bookmarkSequenceString,
+  tukBookmarks,
   isReminders,
   reminderBanis,
   reminderSound,
@@ -946,6 +982,7 @@ const appReducer = combineReducers({
   savePosition,
   scrollPosition,
   isHeaderFooter,
+  isNanakshahiCalendar,
   isDatabaseUpdateAvailable,
   audioManifest,
   audioCatalog,

@@ -1,4 +1,5 @@
 import { Image, Platform } from "react-native";
+import { withAlpha } from "@theme/colorUtils";
 import { constant } from "@common";
 import script from "./gutkaScript";
 import { PAGE_TOP_MARGIN } from "./topLayout";
@@ -284,6 +285,24 @@ const htmlTemplate = (
     }
     .pline.sync-enlarged {
       font-size: 125% !important;
+    }
+    .text-item.pauri-end {
+      margin-bottom: 1.1em;
+    }
+    .text-item {
+      border-radius: 8px;
+      transition: background-color 160ms ease, box-shadow 160ms ease;
+    }
+    .text-item.tuk-bookmarked {
+      background-color: ${withAlpha(readerTheme.text.gurbani.color, 0.14)};
+      border-left: 3px solid var(--gurbani);
+      padding-left: 8px;
+      padding-top: 2px;
+      padding-bottom: 2px;
+    }
+    .text-item.tuk-pressing {
+      background-color: ${withAlpha(readerTheme.text.gurbani.color, 0.24)};
+      box-shadow: 0 0 0 1px ${withAlpha(readerTheme.text.gurbani.color, 0.5)};
     }
     .center{
       text-align:center

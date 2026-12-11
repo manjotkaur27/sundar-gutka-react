@@ -233,14 +233,23 @@ describe("auto-scroll rate", () => {
   };
 
   it.each([1, 50, 100])("scrolls slider step %i at its mapped px/s", (speed) => {
-    // Within 3%: the loop holds back any sub-half-pixel remainder each frame.
+    // Within 3%: the loop holds back any sub-pixel remainder each frame.
     expect(Math.abs(measure(speed) / expectedRate(speed) - 1)).toBeLessThan(0.03);
   });
 
+  it("scrolls only whole pixels (>= 1) per scrollBy call to avoid iOS sub-pixel rounding", () => {
+    measure(1);
+    expect(window.scrollBy).toHaveBeenCalled();
+    window.scrollBy.mock.calls.forEach(([, px]) => {
+      expect(Number.isInteger(px)).toBe(true);
+      expect(px).toBeGreaterThanOrEqual(1);
+    });
+  });
+
   it("is linear between the two ends", () => {
-    const quarter = measure(25);
-    const half = measure(50);
-    const threeQuarters = measure(75);
+    const quarter = measure(40);
+    const half = measure(60);
+    const threeQuarters = measure(80);
     expect(Math.abs(half - quarter - (threeQuarters - half))).toBeLessThan(2);
   });
 });

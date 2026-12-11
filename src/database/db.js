@@ -316,6 +316,7 @@ export const getShabadFromID = async (
                     spanishTranslations: Spanish,
                     header,
                     sequence: Seq,
+                    paragraph: Paragraph,
                   });
                 }
               }

@@ -1,8 +1,17 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
-import { AppState, Platform, View, Animated, NativeModules } from "react-native";
+import {
+  AppState,
+  Platform,
+  Pressable,
+  Vibration,
+  View,
+  Animated,
+  NativeModules,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { useDispatch, useSelector } from "react-redux";
+import { Icon } from "@rneui/themed";
 import { bottomNavInset } from "@theme/components";
 import { useReaderTheme } from "@theme/reader";
 import PropTypes from "prop-types";
@@ -11,11 +20,11 @@ import WebViewUnavailable from "@common/components/WebViewUnavailable";
 import { foldableTopSpace, useFoldableInsetTop } from "@common/deviceForm";
 import useReadingSession from "@common/hooks/useReadingSession";
 import { useNavBarSurface } from "@common/systemBars";
-import { pauseTrack } from "@common/TrackPlayerUtils";
 import { useWebViewAvailable } from "@common/webViewAvailability";
 import {
   constant,
   convertToUnicode,
+  CustomText,
   actions,
   logError,
   SafeArea,
@@ -24,6 +33,7 @@ import {
   useThemedStyles,
   StatusBarComponent,
   useBackHandler,
+  showConfirm,
   showInfoToast,
   STRINGS,
   trackScrollProgress,
@@ -91,6 +101,8 @@ const Reader = ({ navigation, route }) => {
       ? theme.layout.header.topClearance
       : foldableTopSpace(foldableInsetTop, theme.layout.header.topClearance);
   const headerOverlayHeight = headerTopClearance + theme.layout.header.minHeight;
+  const headerOverlayHeightRef = useRef(headerOverlayHeight);
+  headerOverlayHeightRef.current = headerOverlayHeight;
   // The reading theme styles the Bani surface. `theme` above stays the app
   // appearance and still drives everything outside this screen.
   //
@@ -119,12 +131,19 @@ const Reader = ({ navigation, route }) => {
   const isVishraam = useSelector((state) => state.isVishraam);
   const vishraamOption = useSelector((state) => state.vishraamOption);
   const savePosition = useSelector((state) => state.savePosition);
+  const tukBookmarks = useSelector((state) => state.tukBookmarks);
   const isAudioSyncScroll = useSelector((state) => state.isAudioSyncScroll);
   const isPlayerDragging = useSelector((state) => state.isPlayerDragging);
 
   const webViewRef = useRef(null);
   const { webView } = styles;
-  const { title, id, titleUni } = route.params.params || {};
+  const { title, id, titleUni, pothiBanis = null } = route.params.params || {};
+  const pothiIndex = Array.isArray(pothiBanis)
+    ? pothiBanis.findIndex((b) => String(b.id) === String(id))
+    : -1;
+  const prevPothiBani = pothiIndex > 0 ? pothiBanis[pothiIndex - 1] : null;
+  const nextPothiBani =
+    pothiIndex >= 0 && pothiIndex < pothiBanis.length - 1 ? pothiBanis[pothiIndex + 1] : null;
   // A bani OPENS with the header and the bottom navigation in place.
   //
   // A bani is reached from the home list, the Dashboard, a pothi, a search
@@ -368,20 +387,21 @@ const Reader = ({ navigation, route }) => {
   // takes its place when the answer is no.
   const { available: webViewAvailable, recheck: recheckWebView } = useWebViewAvailable();
 
-  const pauseAudioPlayback = useCallback(async () => {
-    try {
-      await pauseTrack();
-    } catch (_) {
-      // Best effort audio pause while leaving Reader.
-    }
-  }, []);
+  const reachedEndRef = useRef(false);
+  const saveDebounceRef = useRef(null);
 
   // Save element ID when leaving screen or app goes to background
   const saveScrollPosition = useCallback(() => {
+    if (saveDebounceRef.current) {
+      clearTimeout(saveDebounceRef.current);
+      saveDebounceRef.current = null;
+    }
     const elementIdToSave = currentElementIdRef.current;
     const sequenceToSave = currentSequenceRef.current;
     if (elementIdToSave) {
       dispatch(actions.setPosition(elementIdToSave, id, sequenceToSave));
+    } else if (reachedEndRef.current) {
+      dispatch(actions.setPosition(null, id, null));
     }
   }, [dispatch, id]);
 
@@ -463,13 +483,12 @@ const Reader = ({ navigation, route }) => {
     return () => {
       // Save position when component unmounts
       saveScrollPosition();
-      pauseAudioPlayback();
     };
-  }, [saveScrollPosition, pauseAudioPlayback]);
+  }, [saveScrollPosition]);
 
   useEffect(() => {
     const unsubscribeBlur = navigation.addListener("blur", () => {
-      pauseAudioPlayback();
+      saveScrollPosition();
       trackScrollProgress(id, titleUni || title, scrollPercentRef.current, isAudioSyncScroll);
       // iPad: Activate scroll guard when leaving the screen. WKWebView can
       // trigger a layout recalculation that resets scrollY to 0 while the
@@ -480,7 +499,7 @@ const Reader = ({ navigation, route }) => {
     });
 
     return unsubscribeBlur;
-  }, [navigation, pauseAudioPlayback, id, titleUni, title, isAudioSyncScroll]);
+  }, [navigation, saveScrollPosition, id, titleUni, title, isAudioSyncScroll]);
 
   // iPad: Restore WebView scroll position when returning from Bookmarks.
   // The scroll guard stays active for a grace period after focus so that
@@ -597,8 +616,8 @@ const Reader = ({ navigation, route }) => {
 
       if (state === "active") {
         // App came to foreground
-      } else if (state === "background") {
-        // App went to background - save scroll position
+      } else if (state === "background" || state === "inactive") {
+        // App went to background or inactive (iOS app-switcher/force-quit) - save scroll position
         saveScrollPosition();
       }
     });
@@ -609,27 +628,41 @@ const Reader = ({ navigation, route }) => {
     };
   }, [saveScrollPosition]);
 
-  // Set currentElementId from savePosition when it changes
+  // Set currentElementId from savePosition when it changes (and reset when switching to an unread bani)
   useEffect(() => {
-    if (savePosition && id && savePosition[id]) {
-      const saved = savePosition[id];
-      if (typeof saved === "number" && saved > 0.9) {
-        // Old numeric format — reset if at end of doc
-        currentElementIdRef.current = null;
-        return;
-      }
-      const { elementId, sequence } = readSavedPosition(saved);
-      currentElementIdRef.current = elementId;
-      currentSequenceRef.current = sequence;
+    reachedEndRef.current = false;
+    const saved = savePosition && id ? savePosition[id] : null;
+    if (!saved || (typeof saved === "number" && saved > 0.9)) {
+      currentElementIdRef.current = null;
+      currentSequenceRef.current = null;
+      return;
     }
+    const { elementId, sequence } = readSavedPosition(saved);
+    currentElementIdRef.current = elementId;
+    currentSequenceRef.current = sequence;
   }, [savePosition, id]);
 
   const handleBackPress = useCallback(() => {
     saveScrollPosition();
-    pauseAudioPlayback();
     navigation.goBack();
     return true;
-  }, [saveScrollPosition, navigation, pauseAudioPlayback]);
+  }, [saveScrollPosition, navigation]);
+
+  const navigatePothiBani = useCallback(
+    (target) => {
+      if (!target) return;
+      saveScrollPosition();
+      navigation.setParams({
+        params: {
+          id: target.id,
+          title: target.title,
+          titleUni: target.titleUni,
+          pothiBanis,
+        },
+      });
+    },
+    [saveScrollPosition, navigation, pothiBanis]
+  );
 
   useBackHandler(handleBackPress);
 
@@ -699,6 +732,51 @@ const Reader = ({ navigation, route }) => {
       // report is dropped: the floating player still grows on it, so the
       // transitions between the three player forms are exactly as they were.
       // Playing or pausing simply stops revealing the header and bottom bar.
+      if (data.startsWith("{")) {
+        try {
+          const parsed = JSON.parse(data);
+          if (parsed.type === "tukLongPress" && parsed.elementId) {
+            Vibration.vibrate(25);
+            const existing = Array.isArray(tukBookmarks?.[String(id)])
+              ? tukBookmarks[String(id)]
+              : [];
+            const isSaved = existing.some((b) => String(b.elementId) === String(parsed.elementId));
+            const rawGurbani = parsed.tukText || "";
+            const unicodeGurbani =
+              baniFontFace !== constant.BALOO_PAAJI ? convertToUnicode(rawGurbani) : rawGurbani;
+            const subText = parsed.translationText ? parsed.translationText.trim() : "";
+            const preview = subText ? `${unicodeGurbani}\n${subText}` : unicodeGurbani;
+            showConfirm({
+              title: isSaved ? "Remove Tuk Bookmark" : "Bookmark Tuk",
+              message: preview,
+              cancelText: STRINGS.cancel || "Cancel",
+              confirmText: isSaved ? STRINGS.delete || "Remove" : "Save",
+              destructive: isSaved,
+              onConfirm: () => {
+                if (isSaved) {
+                  dispatch(actions.removeTukBookmark(id, parsed.elementId));
+                  showInfoToast("Tuk bookmark removed");
+                } else {
+                  dispatch(
+                    actions.addTukBookmark({
+                      baniId: id,
+                      baniTitle: titleText || titleUni || title,
+                      elementId: parsed.elementId,
+                      sequence: parsed.sequence || null,
+                      tukText: preview,
+                      savedAt: Date.now(),
+                    })
+                  );
+                  showInfoToast("Tuk bookmarked");
+                }
+              },
+            });
+          }
+        } catch (_) {
+          // Ignore malformed JSON payloads from WebView
+        }
+        return;
+      }
       if (data === "toggle") {
         if (!isPlayerEcho()) {
           setBarsVisible(!isHeaderRef.current, "tap");
@@ -723,12 +801,24 @@ const Reader = ({ navigation, route }) => {
       } else if (data.includes("scroll-elementId-")) {
         // Capture element ID (and optional sequence) from WebView scroll events.
         // Only update refs here — do NOT dispatch to Redux on every scroll tick.
-        // saveScrollPosition() reads these refs and dispatches once on blur/unmount.
+        // saveScrollPosition() reads these refs and dispatches on blur/unmount/background/debounce.
         const payload = data.split("scroll-elementId-")[1];
-        const [elementId, seqPart] = payload.split("|seq-");
-        const sequence = seqPart || null;
-        currentElementIdRef.current = elementId;
-        currentSequenceRef.current = sequence;
+        const [rawElementId, seqPart] = payload.split("|seq-");
+        if (!rawElementId || rawElementId === "null") {
+          currentElementIdRef.current = null;
+          currentSequenceRef.current = null;
+          reachedEndRef.current = true;
+        } else {
+          currentElementIdRef.current = rawElementId;
+          currentSequenceRef.current = seqPart || null;
+          reachedEndRef.current = false;
+        }
+        if (saveDebounceRef.current) {
+          clearTimeout(saveDebounceRef.current);
+        }
+        saveDebounceRef.current = setTimeout(() => {
+          saveScrollPosition();
+        }, 1000);
         if (shouldNavigateBack) {
           navigation.goBack();
           setShouldNavigateBack(false);
@@ -782,6 +872,12 @@ const Reader = ({ navigation, route }) => {
       scheduleBarsIdleHide,
       clearBarsIdleTimer,
       isPlayerEcho,
+      saveScrollPosition,
+      tukBookmarks,
+      baniFontFace,
+      titleText,
+      titleUni,
+      title,
     ]
   );
 
@@ -791,12 +887,26 @@ const Reader = ({ navigation, route }) => {
     }, 100);
   }, []);
 
+  const syncBookmarkedTuksToWebView = useCallback(() => {
+    if (!webViewRef.current?.postMessage) return;
+    const list = Array.isArray(tukBookmarks?.[String(id)]) ? tukBookmarks[String(id)] : [];
+    const savedIds = list.map((b) => String(b.elementId));
+    webViewRef.current.postMessage(JSON.stringify({ bookmarkedTuks: savedIds }));
+  }, [tukBookmarks, id]);
+
+  useEffect(() => {
+    if (viewLoaded) {
+      syncBookmarkedTuksToWebView();
+    }
+  }, [viewLoaded, syncBookmarkedTuksToWebView]);
+
   const handleLoadEnd = useCallback(() => {
+    syncBookmarkedTuksToWebView();
     // Scroll to saved element ID after WebView is fully loaded
     if (webViewRef.current && currentElementIdRef.current) {
       const scrollMessage = {
         action: "scrollToPosition",
-        topInset: headerOverlayHeight,
+        topInset: headerOverlayHeightRef.current,
         elementId: currentElementIdRef.current,
         sequence: currentSequenceRef.current,
       };
@@ -818,7 +928,7 @@ const Reader = ({ navigation, route }) => {
     setTimeout(() => {
       setWebViewLoadTick((prev) => prev + 1);
     }, 500);
-  }, []);
+  }, [syncBookmarkedTuksToWebView]);
 
   const handleError = useCallback((syntheticEvent) => {
     const { nativeEvent } = syntheticEvent;
@@ -924,6 +1034,52 @@ const Reader = ({ navigation, route }) => {
           topInset={webViewTop}
           bottomInset={insetBottom + 10}
         />
+      )}
+      {(prevPothiBani || nextPothiBani) && !isAutoScroll && !(isAudioFeatureOn && isAudio) && (
+        <Animated.View
+          pointerEvents={isHeader ? "auto" : "none"}
+          style={[
+            styles.pothiNavRow,
+            {
+              bottom: navChromeHeight + 10,
+              opacity: isHeader ? 1 : 0,
+              transform: [{ translateY: navSlideAnim }],
+            },
+          ]}
+        >
+          {prevPothiBani ? (
+            <Pressable
+              onPress={() => navigatePothiBani(prevPothiBani)}
+              style={styles.pothiNavPill}
+              accessibilityRole="button"
+              accessibilityLabel={`Previous Bani: ${
+                prevPothiBani.titleUni || convertToUnicode(prevPothiBani.title)
+              }`}
+            >
+              <Icon name="chevron-left" size={18} color={theme.c.onPrimary} />
+              <CustomText numberOfLines={1} style={[styles.pothiNavText, { maxWidth: 120 }]}>
+                {prevPothiBani.titleUni || convertToUnicode(prevPothiBani.title)}
+              </CustomText>
+            </Pressable>
+          ) : (
+            <View />
+          )}
+          {nextPothiBani && (
+            <Pressable
+              onPress={() => navigatePothiBani(nextPothiBani)}
+              style={styles.pothiNavPill}
+              accessibilityRole="button"
+              accessibilityLabel={`Next Bani: ${
+                nextPothiBani.titleUni || convertToUnicode(nextPothiBani.title)
+              }`}
+            >
+              <CustomText numberOfLines={1} style={[styles.pothiNavText, { maxWidth: 150 }]}>
+                {nextPothiBani.titleUni || convertToUnicode(nextPothiBani.title)}
+              </CustomText>
+              <Icon name="chevron-right" size={18} color={theme.c.onPrimary} />
+            </Pressable>
+          )}
+        </Animated.View>
       )}
       {isAudioFeatureOn && isAudio && (
         <Animated.View

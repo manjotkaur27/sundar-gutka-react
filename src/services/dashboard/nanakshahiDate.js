@@ -25,7 +25,7 @@ const CACHE_KEY = "@nanakshahi_date_cache_v1";
 // want refreshing once the next Samat is published. Being a day out in the
 // offline fallback is a far smaller thing than the card being blank, which is
 // why this exists at all.
-const FALLBACK_MONTHS = [
+export const NANAKSHAHI_MONTHS = [
   { name: "Chet", gurmukhi: "ਚੇਤ", startMonth: 3, startDay: 14 },
   { name: "Vaisakh", gurmukhi: "ਵੈਸਾਖ", startMonth: 4, startDay: 14 },
   { name: "Jeth", gurmukhi: "ਜੇਠ", startMonth: 5, startDay: 15 },
@@ -39,6 +39,8 @@ const FALLBACK_MONTHS = [
   { name: "Magh", gurmukhi: "ਮਾਘ", startMonth: 1, startDay: 14 },
   { name: "Phagun", gurmukhi: "ਫੱਗਣ", startMonth: 2, startDay: 13 },
 ];
+
+const FALLBACK_MONTHS = NANAKSHAHI_MONTHS;
 
 const startOf = (month, year) => new Date(year, month.startMonth - 1, month.startDay);
 

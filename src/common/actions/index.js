@@ -178,6 +178,16 @@ export const setBookmarkPosition = (value) => {
 export const setBookmarkSequenceString = (value) => {
   return { type: actionTypes.SET_BOOKMARK_SEQUENCE_STRING, value };
 };
+
+export const addTukBookmark = (bookmark) => ({
+  type: actionTypes.ADD_TUK_BOOKMARK,
+  payload: bookmark,
+});
+
+export const removeTukBookmark = (baniId, elementId) => ({
+  type: actionTypes.REMOVE_TUK_BOOKMARK,
+  payload: { baniId, elementId },
+});
 export const toggleReminders = (value) => {
   trackSettingEvent(constant.REMINDERS, value);
   return { type: actionTypes.TOGGLE_REMINDERS, value };
@@ -221,6 +231,10 @@ export const setScrollPosition = (value) => {
 export const toggleHeaderFooter = (value) => {
   return { type: actionTypes.TOGGLE_HEADER_FOOTER, value };
 };
+export const toggleNanakshahiCalendar = (value) => ({
+  type: actionTypes.TOGGLE_NANAKSHAHI_CALENDAR,
+  value,
+});
 
 export const toggleDatabaseUpdateAvailable = (value) => {
   return { type: actionTypes.TOGGLE_DATABASE_UPDATE_AVAILABLE, value };

@@ -256,5 +256,33 @@ const createStyles = (theme) => ({
     // The filled portion, on the same accent as the track behind it.
     backgroundColor: withAlpha(theme.c.accent, 0.5),
   },
+  pothiNavRow: {
+    position: "absolute",
+    left: theme.spacing.lg,
+    right: theme.spacing.lg,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: theme.spacing.sm,
+  },
+  pothiNavPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: theme.c.primary,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
+    borderRadius: 20,
+    shadowColor: theme.c.shadow,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 4,
+  },
+  pothiNavText: {
+    color: theme.c.onPrimary,
+    fontSize: theme.typography.sizes.sm,
+    fontWeight: "600",
+  },
 });
 export default createStyles;

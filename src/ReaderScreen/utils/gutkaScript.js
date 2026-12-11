@@ -367,13 +367,13 @@ const setAutoScroll=()=> {
       const deltaSec = Math.min(deltaMs / 1000, 0.05);
       accumulatedScroll += pxPerSecond * deltaSec;
 
-      if (accumulatedScroll >= 0.5) {
-        const px = accumulatedScroll;
+      if (accumulatedScroll >= 1) {
+        const px = Math.floor(accumulatedScroll);
         // Mark this as a programmatic scroll so scrollFunc doesn't count the
         // resulting scroll event as user activity that would block tap-to-toggle.
         lastAutoScrollTime = Date.now();
         window.scrollBy(0, px);
-        accumulatedScroll = 0;
+        accumulatedScroll -= px;
       }
     }
 
@@ -487,6 +487,62 @@ const resumeAutoScroll = () => {
     setAutoScroll();
   }
 };
+let longPressTimer = null;
+let pressHighlightTimer = null;
+let activePressEl = null;
+let longPressTriggered = false;
+const LONG_PRESS_DURATION_MS = 500;
+const PRESS_HIGHLIGHT_DELAY_MS = 140;
+
+const clearPressHighlight = () => {
+  if (pressHighlightTimer !== null) {
+    clearTimeout(pressHighlightTimer);
+    pressHighlightTimer = null;
+  }
+  if (activePressEl) {
+    activePressEl.classList.remove("tuk-pressing");
+    activePressEl = null;
+  }
+};
+
+const cancelLongPress = () => {
+  if (longPressTimer !== null) {
+    clearTimeout(longPressTimer);
+    longPressTimer = null;
+  }
+  clearPressHighlight();
+};
+
+const cleanText = (el) => {
+  if (!el) return "";
+  const raw = (el.textContent || "").replace(/\\s+/g, " ").trim();
+  return raw.length > 140 ? raw.slice(0, 140) + "..." : raw;
+};
+
+const extractTukPayload = (textItem, pline, target) => {
+  const gurbaniEl =
+    pline ||
+    (textItem &&
+      (textItem.querySelector('[data-type="gurbani"]') ||
+        textItem.querySelector(".content-item"))) ||
+    textItem;
+  const gurbaniText = cleanText(gurbaniEl);
+  let translationText = "";
+  if (textItem) {
+    const pressedSub =
+      target && target.closest
+        ? target.closest('[data-type="translation"], [data-type="transliteration"]')
+        : null;
+    if (pressedSub) {
+      translationText = cleanText(pressedSub);
+    } else {
+      const firstSub = textItem.querySelector('[data-type="translation"]');
+      if (firstSub) translationText = cleanText(firstSub);
+    }
+  }
+  return { gurbaniText, translationText };
+};
+
 ${listener}.addEventListener("touchstart", (e)=> {
   // Any touch on the reading area is "activity" — restarts the idle countdown
   // that auto-hides the bars during auto-scroll / audio playback.
@@ -497,10 +553,49 @@ ${listener}.addEventListener("touchstart", (e)=> {
   }
   tapMoved = false;
   scrolledDuringTouch = false;
+  longPressTriggered = false;
+  cancelLongPress();
   tapStartTime = Date.now();
   if (e.touches && e.touches.length > 0) {
     tapStartX = e.touches[0].clientX;
     tapStartY = e.touches[0].clientY;
+  }
+  const target = e.target && e.target.closest ? e.target : null;
+  const textItem = target ? target.closest(".text-item[id]") : null;
+  if (textItem) {
+    const pline = target.closest(".pline[data-sequence]");
+    const elementId = textItem.id;
+    const sequence =
+      (pline && pline.getAttribute("data-sequence")) ||
+      textItem.getAttribute("data-sequence") ||
+      "";
+    const { gurbaniText, translationText } = extractTukPayload(textItem, pline, target);
+    activePressEl = textItem;
+    pressHighlightTimer = setTimeout(() => {
+      pressHighlightTimer = null;
+      if (!tapMoved && !scrolledDuringTouch && activePressEl) {
+        activePressEl.classList.add("tuk-pressing");
+      }
+    }, PRESS_HIGHLIGHT_DELAY_MS);
+    longPressTimer = setTimeout(() => {
+      longPressTimer = null;
+      if (!tapMoved && !scrolledDuringTouch) {
+        longPressTriggered = true;
+        textItem.classList.add("tuk-pressing");
+        setTimeout(() => {
+          textItem.classList.remove("tuk-pressing");
+        }, 450);
+        window.ReactNativeWebView.postMessage(
+          JSON.stringify({
+            type: "tukLongPress",
+            elementId,
+            sequence,
+            tukText: gurbaniText,
+            translationText,
+          })
+        );
+      }
+    }, LONG_PRESS_DURATION_MS);
   }
 });
 ${listener}.addEventListener("touchmove", (e)=> {
@@ -510,15 +605,18 @@ ${listener}.addEventListener("touchmove", (e)=> {
     const dy = Math.abs(e.touches[0].clientY - tapStartY);
     if (dx > TAP_MOVE_THRESHOLD || dy > TAP_MOVE_THRESHOLD) {
       tapMoved = true;
+      cancelLongPress();
     }
   }
 });
 ${listener}.addEventListener("touchend", ()=> {
+  cancelLongPress();
   // A tap toggles the bars. It must be: quick, without finger movement, with no
   // scroll event during the touch, and not landing on still-settling momentum
   // (a tap-to-stop-scroll gesture). Any of these means it was a scroll, not a tap.
   const now = Date.now();
   const isTap =
+    !longPressTriggered &&
     !tapMoved &&
     !scrolledDuringTouch &&
     (now - tapStartTime) < 300 &&
@@ -528,7 +626,10 @@ ${listener}.addEventListener("touchend", ()=> {
   }
   resumeAutoScroll();
 });
-${listener}.addEventListener("touchcancel", resumeAutoScroll);
+${listener}.addEventListener("touchcancel", () => {
+  cancelLongPress();
+  resumeAutoScroll();
+});
 
 ${listener}.addEventListener(
   "message",
@@ -551,6 +652,19 @@ ${listener}.addEventListener(
       const sequenceString = sequenceStringNormal ? sequenceStringNormal : sequenceStringParagraph;
       window.ReactNativeWebView.postMessage("sequenceString-" + sequenceString);
       window.ReactNativeWebView.postMessage("hide");
+    }
+    if (Array.isArray(message.bookmarkedTuks)) {
+      var savedSet = new Set(message.bookmarkedTuks.map(String));
+      var allTuks = document.querySelectorAll(".text-item[id]");
+      for (var bi = 0; bi < allTuks.length; bi += 1) {
+        var el = allTuks[bi];
+        if (savedSet.has(String(el.id))) {
+          el.classList.add("tuk-bookmarked");
+        } else {
+          el.classList.remove("tuk-bookmarked");
+        }
+      }
+      return;
     }
     if (message.hasOwnProperty("action") && message.action === "setBottomInset") {
       // Bottom inset so the last line can scroll clear of the audio player / nav

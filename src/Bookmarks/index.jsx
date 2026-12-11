@@ -1,12 +1,47 @@
 import React, { useEffect } from "react";
-import { View } from "react-native";
+import { View, Pressable, StyleSheet } from "react-native";
 import { useDispatch, useSelector } from "react-redux";
+import { Icon } from "@rneui/themed";
 import PropTypes from "prop-types";
 import useTokens from "@common/hooks/useTokens";
-import { actions, BaniList, GradientDivider, SafeArea, StatusBarComponent, STRINGS } from "@common";
+import {
+  actions,
+  BaniList,
+  CustomText,
+  GradientDivider,
+  SafeArea,
+  StatusBarComponent,
+  STRINGS,
+} from "@common";
 import { ScreenHeader } from "../common/components/ui";
 import constant from "../common/constant";
 import useBookmarks from "./hooks/useBookmarks";
+
+const styles = StyleSheet.create({
+  sectionHeader: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 6,
+    fontSize: 13,
+    fontWeight: "600",
+    textTransform: "uppercase",
+    letterSpacing: 0.6,
+  },
+  tukRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  tukTextWrap: {
+    flex: 1,
+    paddingRight: 12,
+  },
+  tukText: {
+    fontSize: 18,
+  },
+});
 
 // Migrated onto the design system. This screen hardcoded `#041126` five times
 // and repeated the same `theme.mode === "dark" ? … : …` ternary alongside each
@@ -28,11 +63,25 @@ const Bookmarks = ({ navigation, route }) => {
   }, [navigation]);
 
   const fontFace = useSelector((state) => state.fontFace);
+  const tukBookmarks = useSelector((state) => state.tukBookmarks);
+  const baniId = route?.params?.id;
+  const savedTuks = Array.isArray(tukBookmarks?.[String(baniId)])
+    ? tukBookmarks[String(baniId)]
+    : [];
   const isBaloo = fontFace === constant.BALOO_PAAJI;
 
   const onPress = (item) => {
     dispatch(actions.setBookmarkPosition(item.item.shabadID));
     navigation.goBack();
+  };
+
+  const onPressSavedTuk = (tuk) => {
+    dispatch(actions.setBookmarkPosition(tuk.elementId));
+    navigation.goBack();
+  };
+
+  const onRemoveSavedTuk = (tuk) => {
+    dispatch(actions.removeTukBookmark(baniId, tuk.elementId));
   };
 
   const formattedData = bookmarksData?.map((item, index) => {
@@ -73,6 +122,39 @@ const Bookmarks = ({ navigation, route }) => {
       />
       <GradientDivider />
       <View style={{ flex: 1, backgroundColor: c.background }}>
+        {savedTuks.length > 0 && (
+          <View>
+            <CustomText style={[styles.sectionHeader, { color: c.textSecondary }]}>
+              Saved Tuks
+            </CustomText>
+            {savedTuks.map((tuk) => (
+              <Pressable
+                key={String(tuk.elementId)}
+                onPress={() => onPressSavedTuk(tuk)}
+                style={[styles.tukRow, { borderBottomColor: c.border }]}
+                accessibilityRole="button"
+                accessibilityLabel={tuk.tukText || "Saved Tuk"}
+              >
+                <View style={styles.tukTextWrap}>
+                  <CustomText numberOfLines={3} style={[styles.tukText, { color: c.textPrimary }]}>
+                    {tuk.tukText}
+                  </CustomText>
+                </View>
+                <Pressable
+                  onPress={() => onRemoveSavedTuk(tuk)}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel={STRINGS.delete || "Delete"}
+                >
+                  <Icon name="delete-outline" size={20} color={c.textSecondary} />
+                </Pressable>
+              </Pressable>
+            ))}
+            <CustomText style={[styles.sectionHeader, { color: c.textSecondary }]}>
+              {STRINGS.bookmarks}
+            </CustomText>
+          </View>
+        )}
         <BaniList data={formattedData} onPress={onPress} />
       </View>
     </SafeArea>

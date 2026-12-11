@@ -166,12 +166,23 @@ const FolderScreen = ({ navigation, route }) => {
   const onPress = (row) => {
     const { item } = row;
     const { id, gurmukhi, gurmukhiUni } = item;
+    const pothiBanis =
+      rows.length > 1
+        ? rows.map((r) => {
+            const bani = r.item || r;
+            return {
+              id: bani.id,
+              title: bani.gurmukhi,
+              titleUni: bani.gurmukhiUni,
+            };
+          })
+        : null;
     dispatch(actions.toggleAudio(false));
     navigate(constant.READER, {
       key: `Reader-${id}`,
       // Pass titleUni too (like HomeScreen) so the Reader header renders proper
       // Gurmukhi under the Unicode font instead of raw ASCII GurbaniAkhar text.
-      params: { id, title: gurmukhi, titleUni: gurmukhiUni },
+      params: { id, title: gurmukhi, titleUni: gurmukhiUni, pothiBanis },
     });
   };
 

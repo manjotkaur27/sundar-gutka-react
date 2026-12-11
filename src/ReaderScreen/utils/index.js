@@ -246,8 +246,24 @@ export const loadHTML = (
     // use — so following the app keeps the page, its chrome and the rest of the
     // app in agreement, exactly as before.
     const backColor = readerTheme.background.color;
+    const HAS_VERSE_END_MARKER = /(?:॥\s*[੦-੯0-9]+\s*॥|\][0-9]+\])\s*$/;
+
+    const endsWithNumberedVerse = (item) => {
+      const raw = item?.gurmukhiUni || item?.gurmukhi || "";
+      const plain = raw.replace(/<[^>]*>/g, "").trim();
+      return HAS_VERSE_END_MARKER.test(plain);
+    };
+
     const content = shabad
-      .map((item) => {
+      .map((item, index) => {
+        const nextItem = shabad[index + 1];
+        const isPauriEnd =
+          Boolean(nextItem) &&
+          (item.sequences ||
+            endsWithNumberedVerse(item) ||
+            (item.paragraph != null &&
+              nextItem.paragraph != null &&
+              item.paragraph !== nextItem.paragraph));
         let textAlign = TEXT_ALIGN_BY_HEADER[item.header];
         if (textAlign === undefined) {
           textAlign = "right";
@@ -258,7 +274,9 @@ export const loadHTML = (
           ? ` data-sequences='|${item.sequences.join("|")}|'`
           : "";
         const sequenceData = ` data-sequence='${paragraphId}'`;
-        let contentHtml = `<div id="${item.id}" class='text-item'${sequenceData}${sequencesData}>`;
+        let contentHtml = `<div id="${item.id}" class='text-item${
+          isPauriEnd ? " pauri-end" : ""
+        }'${sequenceData}${sequencesData}>`;
         contentHtml += createDiv(
           fontFace === constant.BALOO_PAAJI ? item.gurmukhiUni : item.gurmukhi,
           item.header,
