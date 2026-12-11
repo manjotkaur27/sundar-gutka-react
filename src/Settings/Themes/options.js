@@ -1,3 +1,4 @@
+import { buildCustomReaderTheme, CUSTOM_THEME_ID } from "@theme/reader/customTheme";
 import { bundledRegistry, remoteThemeName } from "@theme/reader/registry";
 import constant from "@common/constant";
 
@@ -34,13 +35,38 @@ export const themeOptions = (registry = bundledRegistry()) => [
   { value: constant.Light, record: registry.byId.light, labelKey: "light" },
   { value: constant.Dark, record: registry.byId.dark, labelKey: "dark" },
   ...registry.list
-    .filter((t) => !APPEARANCE_RECORD_IDS.has(t.id) && t.id !== "custom" && !t.isCustom)
+    // The custom theme has tiles of its own — see customThemeOptions.
+    .filter((t) => !APPEARANCE_RECORD_IDS.has(t.id) && !t.isCustom)
     .map((t) => ({
       value: t.id,
       record: t,
       labelKey: t.nameKey,
     })),
 ];
+
+/**
+ * The custom-theme tiles, after the designed ones: one per saved theme, each
+ * carrying the definition to apply and the record to preview.
+ *
+ * The applied custom theme is always one of the saved ones (see the reducer),
+ * so there is no tile for anything else. A tile is marked chosen when the app
+ * is wearing a custom theme and it is that saved theme, by id — so exactly one
+ * tile can look selected.
+ *
+ * @param saved     `state.savedCustomThemes`.
+ * @param applied   `state.customThemeConfig`.
+ * @param selected  the theme setting as the picker shows it.
+ */
+export const customThemeOptions = ({ saved = [], applied = null, selected }) =>
+  saved
+    .map((t) => ({
+      key: t.id,
+      definition: t,
+      label: t.name,
+      selected: selected === CUSTOM_THEME_ID && t.id === applied?.id,
+      record: buildCustomReaderTheme(t),
+    }))
+    .filter((tile) => tile.record);
 
 /**
  * What to call a tile, in the app's language.

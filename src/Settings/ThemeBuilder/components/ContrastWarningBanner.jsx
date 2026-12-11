@@ -1,77 +1,46 @@
 import React from "react";
-import { StyleSheet, View } from "react-native";
-import { Icon } from "@rneui/themed";
+import { View } from "react-native";
 import PropTypes from "prop-types";
 import useTokens from "@common/hooks/useTokens";
 import { STRINGS } from "@common";
 import { Text } from "../../../common/components/ui";
 
-const styles = StyleSheet.create({
-  container: {
-    marginHorizontal: 16,
-    marginTop: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 12,
-  },
-  headerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginBottom: 4,
-  },
-  itemRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginTop: 4,
-    paddingLeft: 24,
-  },
-  bullet: {
-    fontSize: 12,
-    marginRight: 6,
-  },
-});
-
-const ContrastWarningBanner = ({ warnings }) => {
-  const { c } = useTokens();
-
-  if (!warnings || warnings.length === 0) return null;
-
-  const warningColor = c.gold;
+// On the review, the parts of the theme that fall below AA contrast on the
+// background, by name — the only place the builder says so, and said plainly,
+// without a warning sign. With an image the check assumes it can be as dark or
+// as light as its opacity allows, so the note says lowering it helps.
+const ContrastWarningBanner = ({ warnings, hasImage = false }) => {
+  const { c, space, layout, radii } = useTokens();
+  if (!warnings.length) return null;
 
   return (
     <View
-      style={[
-        styles.container,
-        {
-          backgroundColor: c.surface,
-          borderColor: warningColor,
-        },
-      ]}
       accessibilityRole="alert"
+      style={{
+        marginHorizontal: layout.screenGutter,
+        marginTop: space.md,
+        padding: space.md,
+        gap: space.xs,
+        borderRadius: radii.md,
+        borderWidth: layout.borderWidth.hairline,
+        borderColor: c.borderStrong,
+        backgroundColor: c.surface,
+      }}
     >
-      <View style={styles.headerRow}>
-        <Icon name="warning" type="material" size={18} color={warningColor} />
-        <Text variant="label" style={{ color: warningColor, fontWeight: "600" }}>
-          {STRINGS.contrast_warning_title || "Low Contrast Warning"}
-        </Text>
-      </View>
-
-      <Text variant="caption" style={{ color: c.textSecondary, paddingLeft: 26, marginBottom: 4 }}>
-        {STRINGS.contrast_warning_desc || "Some colors may be hard to read against the background."}
+      <Text variant="body">{STRINGS.contrast_warning_title}</Text>
+      <Text variant="bodySmall" color="textSecondary">
+        {STRINGS.contrast_warning_desc}
       </Text>
-
-      {warnings.map((w) => {
-        const localizedLabel = STRINGS[w.labelKey] || w.labelKey;
-        return (
-          <View key={w.id} style={styles.itemRow}>
-            <Text style={[styles.bullet, { color: warningColor }]}>•</Text>
-            <Text variant="caption" style={{ color: c.textPrimary, flex: 1 }}>
-              {localizedLabel} ({w.ratio}:1, min {w.minRequired}:1)
-            </Text>
-          </View>
-        );
-      })}
+      {warnings.map((w) => (
+        <Text key={w.id} variant="bodySmall">
+          {`• ${STRINGS[w.labelKey]}`}
+        </Text>
+      ))}
+      {hasImage ? (
+        <Text variant="bodySmall" color="textSecondary">
+          {STRINGS.contrast_warning_image}
+        </Text>
+      ) : null}
     </View>
   );
 };
@@ -81,10 +50,10 @@ ContrastWarningBanner.propTypes = {
     PropTypes.shape({
       id: PropTypes.string.isRequired,
       labelKey: PropTypes.string.isRequired,
-      ratio: PropTypes.number.isRequired,
-      minRequired: PropTypes.number.isRequired,
     })
   ).isRequired,
+  /** The background is an image, so the hint about its opacity applies. */
+  hasImage: PropTypes.bool,
 };
 
 export default ContrastWarningBanner;

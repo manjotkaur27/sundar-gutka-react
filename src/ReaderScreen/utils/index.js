@@ -25,7 +25,12 @@ const TYPE_TO_ROLE = {
 // lookup rather than `header === 1` so a header arriving as a string keys
 // exactly as it did when this was an object literal built per call.
 const GURMUKHI_HEADING_LEVELS = { 1: true };
+// How each kind of line lines up: verses (header 0) left, headings centred, and
+// any other line right. A theme may line up verses its own way — centre, right
+// or justify — and a verse's transliteration and translation follow it; the
+// headings stay as they are. Each value is a class in gutkahtml.js.
 const TEXT_ALIGN_BY_HEADER = { 0: "left", 1: "center", 2: "center" };
+const VERSE_ALIGN_CLASSES = { center: "center", right: "right", justify: "justify" };
 
 // The Gurmukhi fallback chain, built once, matching the one the stylesheet
 // gives `.gurmukhi`.
@@ -253,9 +258,14 @@ export const loadHTML = (
     // use — so following the app keeps the page, its chrome and the rest of the
     // app in agreement, exactly as before.
     const backColor = readerTheme.background.color;
+    // Only a known alignment, whatever a theme from the server says.
+    const verseAlign = VERSE_ALIGN_CLASSES[readerTheme.typography.verseAlign];
+    const alignByHeader = verseAlign
+      ? { ...TEXT_ALIGN_BY_HEADER, 0: verseAlign }
+      : TEXT_ALIGN_BY_HEADER;
     const content = shabad
       .map((item) => {
-        let textAlign = TEXT_ALIGN_BY_HEADER[item.header];
+        let textAlign = alignByHeader[item.header];
         if (textAlign === undefined) {
           textAlign = "right";
         }

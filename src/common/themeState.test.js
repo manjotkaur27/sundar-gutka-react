@@ -233,6 +233,51 @@ describe("applyTheme", () => {
     });
   });
 
+  // A theme the user built carries the Font Size chosen while building it.
+  describe("a built theme's font size", () => {
+    const built = (over) => ({ id: "c1", name: "Mine", backgroundColor: "#131416", ...over });
+    const sizeSet = (acts) =>
+      acts.filter((a) => a.type === actionTypes.SET_FONT_SIZE).map((a) => a.value);
+
+    it("sets the app to it on every selection", () => {
+      const state = {
+        customThemeConfig: built({ fontSize: constant.LARGE }),
+        fontSize: constant.SMALL,
+        readerThemeSeeded: { custom: true },
+      };
+      expect(sizeSet(run("custom", state))).toEqual([constant.LARGE]);
+      expect(sizeSet(run("custom", { ...state, theme: "custom" }))).toEqual([constant.LARGE]);
+    });
+
+    it("dispatches nothing when the app is already at it", () => {
+      const acts = run("custom", {
+        customThemeConfig: built({ fontSize: constant.LARGE }),
+        fontSize: constant.LARGE,
+        readerThemeSeeded: { custom: true },
+      });
+      expect(sizeSet(acts)).toEqual([]);
+    });
+
+    it("leaves the size alone for a theme saved without one", () => {
+      const acts = run("custom", {
+        customThemeConfig: built({}),
+        fontSize: constant.MEDIUM,
+        readerThemeSeeded: { custom: true },
+      });
+      expect(sizeSet(acts)).toEqual([]);
+    });
+
+    it("keeps the size when the user leaves the theme for one of ours", () => {
+      const acts = run(constant.Light, {
+        theme: "custom",
+        customThemeConfig: built({ fontSize: constant.LARGE }),
+        fontSize: constant.LARGE,
+        readerThemeSeeded: {},
+      });
+      expect(sizeSet(acts)).toEqual([]);
+    });
+  });
+
   it("marks a theme with no defaults as seeded, so the check short-circuits after", () => {
     const acts = run("blue", { readerThemeSeeded: {} });
     expect(acts.map((a) => a.type)).toEqual([

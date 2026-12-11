@@ -4,6 +4,7 @@ import {
   ROUTE_SEVA,
   ROUTE_STORE,
   ROUTE_URL,
+  firstOpenOnly,
   routeForNotification,
 } from "./pushRouting";
 
@@ -52,5 +53,36 @@ describe("routeForNotification", () => {
     expect(routeForNotification({})).toBeNull();
     expect(routeForNotification(undefined)).toBeNull();
     expect(routeForNotification("seva")).toBeNull();
+  });
+});
+
+describe("firstOpenOnly", () => {
+  // iOS hands a tap that launched the app to getInitialNotification and to
+  // onNotificationOpenedApp both; only the first may route.
+  it("lets a message through once, however many handlers report it", () => {
+    const isFirstOpen = firstOpenOnly();
+    const message = { messageId: "0:1764230000000000%abc", data: { route: "url" } };
+    expect(isFirstOpen(message)).toBe(true);
+    expect(isFirstOpen({ ...message })).toBe(false);
+  });
+
+  it("lets every different message through", () => {
+    const isFirstOpen = firstOpenOnly();
+    expect(isFirstOpen({ messageId: "a" })).toBe(true);
+    expect(isFirstOpen({ messageId: "b" })).toBe(true);
+  });
+
+  it("lets a message with no id through every time, since there is nothing to match", () => {
+    const isFirstOpen = firstOpenOnly();
+    expect(isFirstOpen({ data: { route: "seva" } })).toBe(true);
+    expect(isFirstOpen({ data: { route: "seva" } })).toBe(true);
+    expect(isFirstOpen(undefined)).toBe(true);
+  });
+
+  it("keeps a separate record per filter", () => {
+    const first = firstOpenOnly();
+    const second = firstOpenOnly();
+    expect(first({ messageId: "a" })).toBe(true);
+    expect(second({ messageId: "a" })).toBe(true);
   });
 });

@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { configureStore } from "@reduxjs/toolkit";
+import customThemePersistTransform from "@theme/reader/customThemePersist";
 import { persistReducer, persistStore } from "redux-persist";
 import crashlyticsMiddleware from "./middleware/crashlytics";
 import reducer from "./reducer";
@@ -13,6 +14,9 @@ import reducer from "./reducer";
 // remembered — `isStatusBar` included. There is deliberately no `version` or
 // `migrate` here: a migration rewrites a value the user already chose, and no
 // setting in this store has ever needed that.
+//
+// The one transform cleans the custom-theme slices as they come back from
+// storage, rejecting what cannot be a theme — see customThemePersist.js.
 export const persistConfig = {
   key: "root",
   storage: AsyncStorage,
@@ -24,6 +28,7 @@ export const persistConfig = {
     "onboardingVisible",
     "auth",
   ],
+  transforms: [customThemePersistTransform],
 };
 const persistedReducer = persistReducer(persistConfig, reducer);
 

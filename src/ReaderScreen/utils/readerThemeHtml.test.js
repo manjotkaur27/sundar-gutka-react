@@ -226,9 +226,78 @@ describe("optional treatments are emitted only when a theme asks for them", () =
     expect(out).toContain("z-index: -1");
   });
 
+  it("leaves a texture with no crop exactly as it was: no position, zoom or landscape rule", () => {
+    const out = html(READER_THEMES_BY_ID.puratan);
+    expect(out).toContain(`background-size: ${READER_THEMES_BY_ID.puratan.background.imageSize};`);
+    expect(out).not.toContain("background-position");
+    expect(out).not.toContain("transform: scale");
+    expect(out).not.toContain("orientation: landscape");
+  });
+
+  it("draws a cropped picture with its portrait crop, and its landscape crop when wide", () => {
+    const pictured = defineReaderTheme({
+      ...light,
+      background: {
+        ...light.background,
+        image: "file:///photo.jpg",
+        imageOpacity: 0.3,
+        imageRepeat: "no-repeat",
+        imageSize: "cover",
+        imagePlacement: {
+          portrait: { fit: "fill", x: 0.25, y: 0, zoom: 2 },
+          landscape: { fit: "fit", x: 0.5, y: 1, zoom: 1 },
+        },
+      },
+    });
+    const out = html(pictured);
+    const [portrait, landscape] = out.split("@media (orientation: landscape)");
+    expect(portrait).toContain("background-size: cover;");
+    expect(portrait).toContain("background-position: 25% 0%;");
+    expect(portrait).toContain("transform-origin: 25% 0%;");
+    expect(portrait).toContain("transform: scale(2);");
+    expect(landscape).toContain("background-size: contain;");
+    expect(landscape).toContain("background-position: 50% 100%;");
+    expect(landscape).toContain("transform: scale(1);");
+  });
+
   it("emits line-height only for a theme that sets a ratio", () => {
     expect(html(READER_THEMES_BY_ID.white)).toContain(
       `line-height: ${READER_THEMES_BY_ID.white.typography.lineHeightRatio};`
+    );
+  });
+});
+
+describe("a theme's verse alignment", () => {
+  // Each line's alignment class, in order: the heading's three lines, then the
+  // verse's (Gurmukhi, transliteration, translation).
+  const aligns = (out) =>
+    [...out.matchAll(/class="content-item \w+ (\w+)"/g)].map(([, align]) => align);
+  const aligned = (verseAlign) => ({
+    ...light,
+    typography: { ...light.typography, verseAlign },
+  });
+
+  it("keeps the Reader's own: headings centred, verses left", () => {
+    expect(aligns(html(light))).toEqual([...Array(3).fill("center"), ...Array(3).fill("left")]);
+  });
+
+  ["center", "right", "justify"].forEach((verseAlign) => {
+    it(`lines a verse and its translation lines up ${verseAlign}, leaving headings centred`, () => {
+      expect(aligns(html(aligned(verseAlign)))).toEqual([
+        ...Array(3).fill("center"),
+        ...Array(3).fill(verseAlign),
+      ]);
+    });
+  });
+
+  it("ignores an alignment it does not know", () => {
+    expect(aligns(html(aligned("middle")))).toEqual(aligns(html(light)));
+  });
+
+  it("has a rule for every alignment it can emit", () => {
+    const out = html(light);
+    ["center", "left", "right", "justify"].forEach((align) =>
+      expect(out).toContain(`.${align}{\n      text-align:${align}`)
     );
   });
 });

@@ -55,4 +55,26 @@ export const routeForNotification = (data) => {
   return null;
 };
 
+/**
+ * A filter that lets each opened push message through once, by its messageId.
+ *
+ * On iOS a tap that launches the app from closed reaches BOTH Firebase
+ * handlers: React Native Firebase stores it for getInitialNotification and
+ * also emits it as "opened", queuing that event until onNotificationOpenedApp
+ * is listening (RNFBMessaging+UNUserNotificationCenter.m, RNFBRCTEventEmitter.m).
+ * Routed twice, a `url` campaign opens the in-app browser and then, because a
+ * second one cannot be presented over the first, Safari as well. A message
+ * without an id is let through: there is nothing to match it by.
+ */
+export const firstOpenOnly = () => {
+  const opened = new Set();
+  return (remoteMessage) => {
+    const id = remoteMessage?.messageId;
+    if (!id) return true;
+    if (opened.has(id)) return false;
+    opened.add(id);
+    return true;
+  };
+};
+
 export default routeForNotification;

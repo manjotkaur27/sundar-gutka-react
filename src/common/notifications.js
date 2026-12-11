@@ -98,14 +98,15 @@ const parseTimeString = (timeStr) => {
  * sound appears to be ignored on iPhone while working on Android.
  *
  * The app ships `waheguru_soul.mp3` / `wake_up_jap.mp3`, used as-is on Android
- * (where mp3 in `res/raw` is fine) and swapped to `.caf` here. THE .caf FILES
- * MUST BE ADDED TO THE iOS BUNDLE for this to do anything — until they are,
- * iOS falls back to the default tone exactly as it does today, so this is safe
- * to ship ahead of them. To generate, on a Mac:
+ * (where mp3 in `res/raw` is fine) and swapped to `.caf` here. The `.caf`
+ * copies (ios/waheguru_soul.caf, ios/wake_up_jap.caf) are in the Xcode
+ * target's Copy Bundle Resources; a sound added later needs its own, made on a
+ * Mac with:
  *
- *   afconvert -d LEI16 -f caff -c 1 waheguru_soul.mp3 waheguru_soul.caf
+ *   afconvert -d LEI16 -f caff -c 1 <name>.mp3 <name>.caf
  *
- * then add both to the Xcode target's Copy Bundle Resources.
+ * and added there too. A name iOS cannot find in the bundle plays the default
+ * tone.
  *
  * @see https://notifee.app/react-native/docs/ios/behaviour
  */
@@ -167,6 +168,22 @@ export const pruneStaleChannels = async (keepIds) => {
   }
 };
 
+/**
+ * The notification id a reminder is scheduled under: one per bani, which is
+ * what a reminder is keyed by (the list never holds the same bani twice).
+ *
+ * Given explicitly rather than left to notifee. notifee files a trigger under
+ * its id and registers ONE Android alarm per id (the alarm's request code is
+ * the id's hash), so two reminders that share an id overwrite each other and
+ * only the last one written ever fires. Left out, the id is made with
+ * Math.random — and on an x86_64 emulator running this ARM-only APK through
+ * the system's ARM translation, Hermes' Math.random returns huge integers,
+ * every generated id comes out empty, and every reminder after the last was
+ * silently dropped. A stable id also means rescheduling a reminder replaces
+ * it rather than adding a second.
+ */
+export const reminderNotificationId = (notification) => `reminder-${notification.id}`;
+
 export const createReminder = async (notification, sound, isTransliteration = false) => {
   const androidChannel = {
     channelId: channelIdFor(sound),
@@ -209,6 +226,7 @@ export const createReminder = async (notification, sound, isTransliteration = fa
     // Create notification
     await notifee.createTriggerNotification(
       {
+        id: reminderNotificationId(notification),
         // Resolved at SCHEDULE time, not read from the stored string: the name
         // must follow the transliteration setting, and a title written months
         // ago cannot know what that setting is now.

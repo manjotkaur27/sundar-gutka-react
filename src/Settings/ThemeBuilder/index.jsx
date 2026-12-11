@@ -1,632 +1,906 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
-import { useSelector, useDispatch } from "react-redux";
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import { themeBuilderPresets, vishraam } from "@theme/palette";
+import { Pressable, Text as RNText, View } from "react-native";
+import { useDispatch, useSelector, useStore } from "react-redux";
+import {
+  buildCustomReaderTheme,
+  CUSTOM_THEME_ID,
+  gradientDirection,
+  sameThemeDefinition,
+} from "@theme/reader/customTheme";
+import { pruneThemeImages, themeImageUri } from "@theme/reader/customThemeImage";
+import { DEFAULT_PICTURE_LAYOUT } from "@theme/reader/pictureLayout";
+import {
+  sameThemeBackground,
+  themeBackgroundEntry,
+  withChosenBackground,
+} from "@theme/reader/themePresets";
+import { useThemeImageOnDevice } from "@theme/reader/useCustomThemeImage";
+import useThemeRegistry from "@theme/reader/useThemeRegistry";
+import { dark as darkColors, light as lightColors } from "@theme/semanticColors";
 import PropTypes from "prop-types";
-import { applyTheme, chooseBaniFontFace, setCustomTheme } from "@common/actions";
+import {
+  applyTheme,
+  renameCustomTheme,
+  saveCustomTheme,
+  setCustomTheme,
+  setThemeBackground,
+} from "@common/actions";
 import useTokens from "@common/hooks/useTokens";
+import { CloseIcon, RefreshIcon } from "@common/icons";
 import {
-  STRINGS,
-  SafeArea,
-  StatusBarComponent,
-  GradientDivider,
-  useBackHandler,
-  useCustomScrollbar,
   constant,
+  SafeArea,
   showConfirm,
+  StatusBarComponent,
+  STRINGS,
+  useBackHandler,
 } from "@common";
-import { ScreenHeader, Text } from "../../common/components/ui";
-import { getBaniFontFaces, getFontSizes } from "../components/comon/strings";
-import { hexToHsl } from "./colorPickerUtils";
-import BackgroundSection from "./components/BackgroundSection";
-import ColorPickerModal from "./components/ColorPickerModal";
-import ContrastWarningBanner from "./components/ContrastWarningBanner";
-import LivePreviewCard from "./components/LivePreviewCard";
-import SavedThemesSection from "./components/SavedThemesSection";
-import SaveThemeModal from "./components/SaveThemeModal";
-import TextColorsSection from "./components/TextColorsSection";
-import ThemeBuilderActions from "./components/ThemeBuilderActions";
-import TypographySection from "./components/TypographySection";
-import VishramColorsSection from "./components/VishramColorsSection";
 import {
-  ACTIVE_CUSTOM_THEME_ID_KEY,
-  CUSTOM_THEME_STORAGE_KEY,
-  GRADIENT_DIRECTIONS,
-  SAVED_CUSTOM_THEMES_KEY,
-} from "./constants";
+  releaseTriedPresets,
+  usePresetPickerRefresh,
+} from "../../services/themePresets/useThemePresets";
+import { getBaniFontFaces, getFontSizes } from "../components/comon/strings";
+import { themeLabel, themeOptions } from "../Themes/options";
+import BuiltInPictureSection from "./components/BuiltInPictureSection";
+import ColorPickerModal from "./components/ColorPickerModal";
+import DecorativeIcon from "./components/DecorativeIcon";
+import FlowFooter from "./components/FlowFooter";
+import FlowScreen from "./components/FlowScreen";
+import LivePreviewCard from "./components/LivePreviewCard";
+import SaveThemeModal, { SAVE_MODES } from "./components/SaveThemeModal";
+import Swatch from "./components/Swatch";
 import { checkThemeContrast } from "./contrastCheck";
-import ThemePreviewModal from "./ThemePreviewModal";
+import { defaultDraft, definitionFromDraft, draftFromTheme, newThemeId } from "./draft";
+import {
+  alignChoiceFor,
+  blendChoices,
+  blendIdFor,
+  choiceIdFor,
+  colorChoices,
+  groundChoices,
+  pauseChoices,
+  pauseIdFor,
+  STEPS,
+  suggestedName,
+} from "./flow";
+import AlignStep from "./steps/AlignStep";
+import BackgroundStep from "./steps/BackgroundStep";
+import ColorStep from "./steps/ColorStep";
+import HomeView from "./steps/HomeView";
+import LettersStep from "./steps/LettersStep";
+import PausesStep from "./steps/PausesStep";
+import ReviewView from "./steps/ReviewView";
+import SizeStep from "./steps/SizeStep";
+import useConfirmDeleteTheme from "./useConfirmDeleteTheme";
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
+// The colours the user picks beyond the background: their names, and where
+// the built theme keeps the colour it works out when the field is automatic,
+// so the field shows the one in use.
+const COLOR_FIELDS = {
+  accentColor: {
+    labelKey: "accent_color",
+    automatic: (theme) => theme.app.accent,
   },
-  resetBtn: {
-    paddingVertical: 6,
-    paddingHorizontal: 8,
+  translationColor: {
+    labelKey: "translation_color",
+    automatic: (theme) => theme.text.translation.color,
   },
-});
+  transliterationColor: {
+    labelKey: "transliteration_color",
+    automatic: (theme) => theme.text.transliteration.color,
+  },
+  vishraamLongColor: {
+    labelKey: "long_vishraam",
+    automatic: (theme) => theme.vishraam.main,
+  },
+  vishraamShortColor: {
+    labelKey: "short_vishraam",
+    automatic: (theme) => theme.vishraam.yamki,
+  },
+};
 
-const ThemeBuilder = ({ navigation }) => {
+const VIEWS = { home: "home", step: "step", review: "review", builtIn: "builtIn" };
+const SUMMARY_SWATCH = 32;
+const LAST_STEP = STEPS.length - 1;
+
+const imagesIn = (themes) => themes.map((t) => t?.backgroundImage).filter(Boolean);
+
+// A built-in theme as opened for its picture: the one saved for it, if any.
+const builtInChoiceFor = (id, themeBackgrounds) => {
+  const saved = themeBackgroundEntry(themeBackgrounds?.[id]);
+  return {
+    id,
+    presetId: saved?.preset ?? null,
+    layout: saved?.layout ?? DEFAULT_PICTURE_LAYOUT,
+  };
+};
+
+// The Theme Builder, as a guided flow: a first screen of themes, one question
+// per screen for a new theme (STEPS), and a review of the whole theme before
+// it is kept, from which any one question can be revisited.
+//
+// The questions edit a DRAFT held here. Every theme the app wears is a saved
+// one, so:
+//   • Save saves the draft — over the theme being edited, or as a new one;
+//   • "Use this theme" on a theme being edited saves the changes into it and
+//     applies it;
+//   • on a theme never saved it asks for its name first ("Save and Apply").
+// Saving the theme the app is wearing changes what it wears too: the applied
+// theme IS that saved theme (linked by id). Leaving a draft with unsaved
+// changes asks first, so an edit is never dropped without the user choosing to.
+//
+// The saved themes and the applied one live in the store — one copy each —
+// so this screen, the Themes menu and the Reader always agree.
+//
+// The themes we provide — Light, Dark and the ones the backend serves — can be
+// opened too, but cannot be changed: all a built-in theme takes is one of our
+// curated pictures behind it (the `themeBackgrounds` setting). Opening one
+// shows that picker alone; Save stores the picture, "Use this theme" stores it
+// and puts the theme on the app.
+const ThemeBuilder = ({ navigation, route = undefined }) => {
   const dispatch = useDispatch();
-  const { c, theme: appTheme } = useTokens();
+  const store = useStore();
+  const { c, layout, isDark } = useTokens();
+  const language = useSelector((state) => state.language);
+  const fontSize = useSelector((state) => state.fontSize);
+  const themeSetting = useSelector((state) => state.theme);
+  const ownFontFace = useSelector((state) => state.ownBaniFontFace || state.baniFontFace);
+  const savedThemes = useSelector((state) => state.savedCustomThemes);
+  const applied = useSelector((state) => state.customThemeConfig);
+  const refusedImages = useSelector((state) => state.refusedThemeImages);
+  const presetFiles = useSelector((state) => state.presetFiles);
+  const presets = useSelector((state) => state.themePresets?.list);
+  const themeBackgrounds = useSelector((state) => state.themeBackgrounds);
+  const registry = useThemeRegistry();
+  usePresetPickerRefresh();
 
-  // Re-render when app language changes
-  useSelector((state) => state.language);
-
-  // Load existing app values as initial state
-  const currentFontSize = useSelector((state) => state.fontSize) || constant.SMALL;
-  const currentFontFace = useSelector((state) => state.baniFontFace) || constant.GURBANI_AKHAR_TRUE;
-  const solidPresets = themeBuilderPresets.solid;
-  const gradientPresets = themeBuilderPresets.gradient;
-
-  // Local state for the custom theme being built
-  const [selectedFontSize, setSelectedFontSize] = useState(currentFontSize);
-  const [selectedFontFamily, setSelectedFontFamily] = useState(currentFontFace);
-  const [backgroundType, setBackgroundType] = useState("solid");
-  const [backgroundColor, setBackgroundColor] = useState(c.background);
-  const [gradientStops, setGradientStops] = useState(gradientPresets[0].stops);
-  const [gradientDirectionKey, setGradientDirectionKey] = useState("vertical");
-  const [backgroundImage, setBackgroundImage] = useState(null);
-  const [backgroundImageOpacity, setBackgroundImageOpacity] = useState(0.25);
-  const [translationColor, setTranslationColor] = useState(c.textSecondary);
-  const [transliterationColor, setTransliterationColor] = useState(c.textBrand || c.accent);
-  const [vishraamLongColor, setVishraamLongColor] = useState(vishraam.long);
-  const [vishraamShortColor, setVishraamShortColor] = useState(vishraam.short);
-  const [activePicker, setActivePicker] = useState(null);
-  const [isPreviewModalVisible, setIsPreviewModalVisible] = useState(false);
-
-  // Saved custom themes management state
-  const [savedThemes, setSavedThemes] = useState([]);
-  const [activeThemeId, setActiveThemeId] = useState(null);
-  const [isSaveModalVisible, setIsSaveModalVisible] = useState(false);
-
-  const fontSizes = useMemo(() => getFontSizes(STRINGS), []);
-  const fontFaces = useMemo(() => getBaniFontFaces(STRINGS), []);
-
-  const gradientCoords = useMemo(
-    () => GRADIENT_DIRECTIONS.find((d) => d.key === gradientDirectionKey) || GRADIENT_DIRECTIONS[0],
-    [gradientDirectionKey]
+  const defaults = useMemo(
+    () => defaultDraft(isDark ? darkColors : lightColors, ownFontFace, fontSize),
+    [isDark, ownFontFace, fontSize]
+  );
+  // The saved theme the app is wearing, if it is wearing one.
+  const appliedId =
+    themeSetting === CUSTOM_THEME_ID && savedThemes.some((t) => t.id === applied?.id)
+      ? applied.id
+      : null;
+  // "Create Theme" in the Themes menu goes straight to the first question;
+  // Back from it then returns there.
+  const startedNew = route?.params?.start === "new";
+  // Edit in a theme's menu there opens that theme straight away — a saved one
+  // on its review, one of ours on its picture — and Back returns there too.
+  const openedFromMenu = Boolean(route?.params?.edit || route?.params?.builtIn);
+  const [editedTheme] = useState(() =>
+    route?.params?.edit ? savedThemes.find((t) => t.id === route.params.edit) ?? null : null
+  );
+  const [view, setView] = useState(() => {
+    if (startedNew) return VIEWS.step;
+    if (editedTheme) return VIEWS.review;
+    if (route?.params?.builtIn) return VIEWS.builtIn;
+    return VIEWS.home;
+  });
+  const [stepIndex, setStepIndex] = useState(0);
+  // A question opened from the review returns to it, rather than going on.
+  const [fromReview, setFromReview] = useState(false);
+  const [draft, setDraft] = useState(() =>
+    editedTheme ? draftFromTheme(editedTheme, defaults) : defaults
+  );
+  const [loadedId, setLoadedId] = useState(editedTheme?.id ?? null);
+  const [picking, setPicking] = useState(null);
+  const [nameDialog, setNameDialog] = useState(null);
+  // The built-in theme opened instead of a draft — `{ id, presetId, layout }`,
+  // the picture and its crop as chosen here — or null.
+  const [builtIn, setBuiltIn] = useState(() =>
+    route?.params?.builtIn ? builtInChoiceFor(route.params.builtIn, themeBackgrounds) : null
+  );
+  // The built-in theme's choice as the setting would store it, or null for none.
+  const builtInChoice = useMemo(
+    () => (builtIn?.presetId ? { preset: builtIn.presetId, layout: builtIn.layout } : null),
+    [builtIn]
   );
 
-  // Load saved custom themes, active ID, and current draft from storage
+  // Every built-in theme, in the Themes menu's order and named as it names
+  // them: `record` wears the picture saved for it, `plain` none.
+  const builtInThemes = useMemo(
+    () =>
+      themeOptions(registry)
+        .filter((option) => option.record)
+        .map((option) => ({
+          id: option.record.id,
+          value: option.value,
+          label: themeLabel(option, language, STRINGS),
+          plain: option.record,
+          record: withChosenBackground(option.record, {
+            backgrounds: themeBackgrounds,
+            presets,
+            files: presetFiles,
+          }),
+        })),
+    [registry, language, themeBackgrounds, presets, presetFiles]
+  );
+  const builtInTheme = builtIn ? builtInThemes.find((t) => t.id === builtIn.id) ?? null : null;
+  // The opened built-in theme as it looks with the picture chosen here.
+  const builtInPreview = useMemo(
+    () =>
+      builtInTheme
+        ? withChosenBackground(builtInTheme.plain, {
+            backgrounds: { [builtInTheme.id]: builtInChoice },
+            presets,
+            files: presetFiles,
+          })
+        : null,
+    [builtInTheme, builtInChoice, presets, presetFiles]
+  );
+
+  const fontFaces = useMemo(() => getBaniFontFaces(STRINGS), [language]);
+  const fontSizes = useMemo(() => getFontSizes(STRINGS), [language]);
+  // The size the theme reads at: its own, or — a theme saved before it carried
+  // one — the app's.
+  const themeSize = draft.fontSize ?? fontSize;
+  // A theme synced from another phone can name an image this one never had.
+  // Until one is picked here it shows as its background colour, so that is
+  // what is previewed and what its contrast is measured against.
+  const imageOnDevice = useThemeImageOnDevice(draft.backgroundImage);
+  const shown = useMemo(
+    () => (imageOnDevice ? draft : { ...draft, backgroundImage: null }),
+    [draft, imageOnDevice]
+  );
+  const report = useMemo(() => checkThemeContrast(shown), [shown]);
+  const loadedTheme = savedThemes.find((t) => t.id === loadedId) || null;
+  const update = useCallback((patch) => setDraft((d) => ({ ...d, ...patch })), []);
+
+  // What each colour comes out as when left automatic: the theme built with
+  // only that field cleared, so the rest of the draft still counts.
+  const automaticTheme = useCallback(
+    (fields) =>
+      buildCustomReaderTheme({ ...shown, ...Object.fromEntries(fields.map((f) => [f, null])) }),
+    [shown]
+  );
+
+  // A photo the account refused comes off the draft too, as it came off the
+  // saved theme — left here, the next Save would send it again.
+  const draftImageRefused = Boolean(
+    draft.backgroundImage && refusedImages?.includes(draft.backgroundImage)
+  );
+  // A curated picture's file, as it arrives (or a newer version of it): the
+  // draft shows what is on this phone for the preset it names.
+  const draftPresetFile = draft.backgroundPresetId
+    ? presetFiles?.[draft.backgroundPresetId] ?? null
+    : undefined;
   useEffect(() => {
-    Promise.all([
-      AsyncStorage.getItem(SAVED_CUSTOM_THEMES_KEY),
-      AsyncStorage.getItem(ACTIVE_CUSTOM_THEME_ID_KEY),
-      AsyncStorage.getItem(CUSTOM_THEME_STORAGE_KEY),
-    ])
-      .then(([rawSaved, rawActiveId, rawDraft]) => {
-        if (rawSaved) {
-          try {
-            setSavedThemes(JSON.parse(rawSaved));
-          } catch {
-            // ignore malformed storage
-          }
-        }
-        if (rawActiveId) {
-          setActiveThemeId(rawActiveId);
-        }
-        if (rawDraft) {
-          try {
-            const saved = JSON.parse(rawDraft);
-            if (saved.fontSize) setSelectedFontSize(saved.fontSize);
-            if (saved.fontFamily) setSelectedFontFamily(saved.fontFamily);
-            if (saved.backgroundType) setBackgroundType(saved.backgroundType);
-            if (saved.backgroundColor) setBackgroundColor(saved.backgroundColor);
-            if (saved.gradientStops) setGradientStops(saved.gradientStops);
-            if (saved.gradientDirectionKey) setGradientDirectionKey(saved.gradientDirectionKey);
-            if (saved.backgroundImage !== undefined) setBackgroundImage(saved.backgroundImage);
-            if (saved.backgroundImageOpacity !== undefined) {
-              setBackgroundImageOpacity(saved.backgroundImageOpacity);
-            }
-            if (saved.translationColor) setTranslationColor(saved.translationColor);
-            if (saved.transliterationColor) setTransliterationColor(saved.transliterationColor);
-            if (saved.vishraamLongColor) setVishraamLongColor(saved.vishraamLongColor);
-            if (saved.vishraamShortColor) setVishraamShortColor(saved.vishraamShortColor);
-          } catch {
-            // ignore malformed storage
-          }
-        }
-      })
-      .catch(() => {});
-  }, []);
+    if (draftPresetFile === undefined) return;
+    setDraft((d) =>
+      d.backgroundImage === draftPresetFile ? d : { ...d, backgroundImage: draftPresetFile }
+    );
+  }, [draftPresetFile]);
 
-  const handleBackPress = useCallback(() => {
-    navigation.goBack();
-    return true;
-  }, [navigation]);
+  useEffect(() => {
+    if (!draftImageRefused) return;
+    setDraft((d) => ({
+      ...d,
+      backgroundImage: null,
+      backgroundImageId: null,
+      backgroundType: d.backgroundType === "image" ? "solid" : d.backgroundType,
+    }));
+  }, [draftImageRefused]);
+  // Changed since it was loaded — or, for a theme never saved, since it was
+  // started. What leaving and "Use this theme" both ask about.
+  const draftDirty = useMemo(
+    () =>
+      !sameThemeDefinition(
+        loadedTheme || definitionFromDraft(defaults),
+        definitionFromDraft(draft)
+      ),
+    [loadedTheme, defaults, draft]
+  );
+  const isDirty = builtIn
+    ? !sameThemeBackground(builtInChoice, themeBackgrounds?.[builtIn.id] ?? null)
+    : draftDirty;
 
-  useBackHandler(handleBackPress);
-
-  const { scrollViewProps } = useCustomScrollbar();
-
-  // Save current builder settings and apply to app
-  const handleSaveAndApply = useCallback(async () => {
-    dispatch(chooseBaniFontFace(selectedFontFamily));
-
-    const isGradient = backgroundType === "gradient";
-    const resolvedBgColor =
-      isGradient && Array.isArray(gradientStops) && gradientStops.length > 0
-        ? gradientStops[0]
-        : backgroundColor;
-
-    const config = {
-      id: activeThemeId || undefined,
-      fontSize: selectedFontSize,
-      fontFamily: selectedFontFamily,
-      backgroundType,
-      backgroundColor: resolvedBgColor,
-      gradientStops: isGradient ? gradientStops : undefined,
-      gradientDirectionKey: isGradient ? gradientDirectionKey : undefined,
-      backgroundImage: backgroundType === "image" ? backgroundImage : undefined,
-      backgroundImageOpacity: backgroundType === "image" ? backgroundImageOpacity : undefined,
-      translationColor,
-      transliterationColor,
-      vishraamLongColor,
-      vishraamShortColor,
-      updatedAt: Date.now(),
-    };
-
-    dispatch(setCustomTheme(config));
-    dispatch(applyTheme("custom"));
-
-    try {
-      await AsyncStorage.setItem(CUSTOM_THEME_STORAGE_KEY, JSON.stringify(config));
-      if (activeThemeId) {
-        await AsyncStorage.setItem(ACTIVE_CUSTOM_THEME_ID_KEY, activeThemeId);
-      }
-    } catch {
-      // Storage failure ignored
-    }
-
-    navigation.goBack();
-  }, [
-    dispatch,
-    selectedFontSize,
-    selectedFontFamily,
-    backgroundType,
-    backgroundColor,
-    gradientStops,
-    gradientDirectionKey,
-    backgroundImage,
-    backgroundImageOpacity,
-    translationColor,
-    transliterationColor,
-    vishraamLongColor,
-    vishraamShortColor,
-    activeThemeId,
-    navigation,
-  ]);
-
-  // Handle saving a theme with user-defined name
-  const handleSaveThemeWithName = useCallback(
-    async (name) => {
-      const themeId = activeThemeId || `custom_${Date.now()}`;
-      const isGradient = backgroundType === "gradient";
-      const resolvedBgColor =
-        isGradient && Array.isArray(gradientStops) && gradientStops.length > 0
-          ? gradientStops[0]
-          : backgroundColor;
-
-      const newTheme = {
-        id: themeId,
-        name,
-        fontSize: selectedFontSize,
-        fontFamily: selectedFontFamily,
-        backgroundType,
-        backgroundColor: resolvedBgColor,
-        gradientStops: isGradient ? gradientStops : undefined,
-        gradientDirectionKey: isGradient ? gradientDirectionKey : undefined,
-        backgroundImage: backgroundType === "image" ? backgroundImage : undefined,
-        backgroundImageOpacity: backgroundType === "image" ? backgroundImageOpacity : undefined,
-        translationColor,
-        transliterationColor,
-        vishraamLongColor,
-        vishraamShortColor,
-        updatedAt: Date.now(),
-      };
-
-      const exists = savedThemes.some((t) => t.id === themeId);
-      const updatedList = exists
-        ? savedThemes.map((t) => (t.id === themeId ? newTheme : t))
-        : [...savedThemes, newTheme];
-
-      setSavedThemes(updatedList);
-      setActiveThemeId(themeId);
-      setIsSaveModalVisible(false);
-
-      try {
-        await AsyncStorage.setItem(SAVED_CUSTOM_THEMES_KEY, JSON.stringify(updatedList));
-        await AsyncStorage.setItem(ACTIVE_CUSTOM_THEME_ID_KEY, themeId);
-        await AsyncStorage.setItem(CUSTOM_THEME_STORAGE_KEY, JSON.stringify(newTheme));
-      } catch {
-        // Storage failure ignored
-      }
+  // An image no theme refers to any more is deleted: one replaced or removed
+  // in the draft, or one belonging to a deleted theme. Leaving the screen
+  // drops the draft, so its unsaved image goes too.
+  useEffect(() => {
+    pruneThemeImages([...imagesIn(savedThemes), ...imagesIn([applied]), draft.backgroundImage]);
+  }, [savedThemes, applied, draft.backgroundImage]);
+  useEffect(
+    () => () => {
+      releaseTriedPresets();
+      const state = store.getState();
+      pruneThemeImages([
+        ...imagesIn(state.savedCustomThemes),
+        ...imagesIn([state.customThemeConfig]),
+      ]);
     },
-    [
-      activeThemeId,
-      selectedFontSize,
-      selectedFontFamily,
-      backgroundType,
-      backgroundColor,
-      gradientStops,
-      gradientDirectionKey,
-      backgroundImage,
-      backgroundImageOpacity,
-      translationColor,
-      transliterationColor,
-      vishraamLongColor,
-      vishraamShortColor,
-      savedThemes,
-    ]
+    [store]
   );
 
-  // Switch to a saved custom theme
-  const handleSelectTheme = useCallback((item) => {
-    if (item.fontSize) setSelectedFontSize(item.fontSize);
-    if (item.fontFamily) setSelectedFontFamily(item.fontFamily);
-    if (item.backgroundType) setBackgroundType(item.backgroundType);
-    if (item.backgroundColor) setBackgroundColor(item.backgroundColor);
-    if (item.gradientStops) setGradientStops(item.gradientStops);
-    if (item.gradientDirectionKey) setGradientDirectionKey(item.gradientDirectionKey);
-    if (item.backgroundImage !== undefined) {
-      setBackgroundImage(item.backgroundImage);
-    } else {
-      setBackgroundImage(null);
-    }
-    if (item.backgroundImageOpacity !== undefined) {
-      setBackgroundImageOpacity(item.backgroundImageOpacity);
-    } else {
-      setBackgroundImageOpacity(0.25);
-    }
-    if (item.translationColor) setTranslationColor(item.translationColor);
-    if (item.transliterationColor) setTransliterationColor(item.transliterationColor);
-    if (item.vishraamLongColor) setVishraamLongColor(item.vishraamLongColor);
-    if (item.vishraamShortColor) setVishraamShortColor(item.vishraamShortColor);
-    setActiveThemeId(item.id);
+  const startOver = useCallback(() => {
+    setDraft(defaults);
+    setLoadedId(null);
+    setBuiltIn(null);
+  }, [defaults]);
 
-    AsyncStorage.setItem(ACTIVE_CUSTOM_THEME_ID_KEY, item.id).catch(() => {});
-    AsyncStorage.setItem(CUSTOM_THEME_STORAGE_KEY, JSON.stringify(item)).catch(() => {});
-  }, []);
+  const goHome = useCallback(() => {
+    startOver();
+    setFromReview(false);
+    setStepIndex(0);
+    setView(VIEWS.home);
+  }, [startOver]);
 
-  // Edit a saved custom theme (load it into controls and open naming modal)
-  const handleEditTheme = useCallback(
-    (item) => {
-      handleSelectTheme(item);
-      setIsSaveModalVisible(true);
-    },
-    [handleSelectTheme]
-  );
-
-  // Delete a saved custom theme with confirmation dialog
-  const handleDeleteTheme = useCallback(
-    (item) => {
+  // Dropping a draft or a picture asks first when there are changes to drop.
+  const discardThen = useCallback(
+    (then) => {
+      if (!isDirty) {
+        then();
+        return;
+      }
       showConfirm({
-        title: "Delete Theme",
-        message: `Are you sure you want to delete "${item.name}"?`,
-        cancelText: STRINGS.cancel || "Cancel",
-        confirmText: STRINGS.delete || "Delete",
+        title: STRINGS.discard_changes_title,
+        message: STRINGS.discard_changes_message,
+        cancelText: STRINGS.keep_editing,
+        confirmText: STRINGS.discard,
         destructive: true,
-        onConfirm: async () => {
-          const nextList = savedThemes.filter((t) => t.id !== item.id);
-          setSavedThemes(nextList);
-          try {
-            await AsyncStorage.setItem(SAVED_CUSTOM_THEMES_KEY, JSON.stringify(nextList));
-            if (activeThemeId === item.id) {
-              setActiveThemeId(null);
-              await AsyncStorage.removeItem(ACTIVE_CUSTOM_THEME_ID_KEY);
-            }
-          } catch {
-            // Storage failure ignored
-          }
-        },
+        onConfirm: then,
       });
     },
-    [savedThemes, activeThemeId]
+    [isDirty]
   );
 
-  // Start creating a new custom theme
-  const handleNewTheme = useCallback(() => {
-    setActiveThemeId(null);
-    setBackgroundType("solid");
-    setBackgroundColor(c.background);
-    setBackgroundImage(null);
-    setBackgroundImageOpacity(0.25);
-    setGradientStops(gradientPresets[0].stops);
-    setGradientDirectionKey("vertical");
-    setTranslationColor(c.textSecondary);
-    setTransliterationColor(c.textBrand || c.accent);
-    setVishraamLongColor(vishraam.long);
-    setVishraamShortColor(vishraam.short);
-  }, [c, gradientPresets]);
+  // Out of the builder only from its first screen — or from the first
+  // question, when that is where it was opened. iOS's edge swipe would leave
+  // from any screen without asking, so it is on only there; it is switched off
+  // rather than intercepted because a dialog opened from an intercepted native
+  // swipe can freeze iOS (react-native-screens #2125).
+  const canSwipeOut = view === VIEWS.home && !isDirty;
+  useEffect(() => {
+    navigation.setOptions?.({ gestureEnabled: canSwipeOut });
+  }, [navigation, canSwipeOut]);
 
-  // Reset to default theme settings
-  const handleResetToDefaults = useCallback(() => {
-    showConfirm({
-      title: "Reset Theme Settings",
-      message: "Reset all customization options to their default settings?",
-      cancelText: STRINGS.cancel || "Cancel",
-      confirmText: "Reset",
-      destructive: true,
-      onConfirm: async () => {
-        setSelectedFontSize(currentFontSize || constant.SMALL);
-        setSelectedFontFamily(currentFontFace || constant.GURBANI_AKHAR_TRUE);
-        setBackgroundType("solid");
-        setBackgroundColor(c.background);
-        setBackgroundImage(null);
-        setBackgroundImageOpacity(0.25);
-        setGradientStops(gradientPresets[0].stops);
-        setGradientDirectionKey("vertical");
-        setTranslationColor(c.textSecondary);
-        setTransliterationColor(c.textBrand || c.accent);
-        setVishraamLongColor(vishraam.long);
-        setVishraamShortColor(vishraam.short);
-        setActiveThemeId(null);
-
-        dispatch(setCustomTheme(null));
-        dispatch(applyTheme(constant.Default));
-
-        try {
-          await AsyncStorage.removeItem(CUSTOM_THEME_STORAGE_KEY);
-          await AsyncStorage.removeItem(ACTIVE_CUSTOM_THEME_ID_KEY);
-        } catch {
-          // Storage failure ignored
-        }
-      },
-    });
-  }, [
-    dispatch,
-    currentFontSize,
-    currentFontFace,
-    solidPresets,
-    gradientPresets,
-    c.background,
-    c.textSecondary,
-    c.textBrand,
-    c.accent,
-  ]);
-
-  // Compute text contrast against selected background
-  const isLightBg = useMemo(() => {
-    const isGradient = backgroundType === "gradient";
-    const colorToCheck =
-      isGradient && Array.isArray(gradientStops) && gradientStops.length > 0
-        ? gradientStops[0]
-        : backgroundColor;
-
-    if (colorToCheck) {
-      try {
-        const hsl = hexToHsl(colorToCheck);
-        return hsl.l >= 60;
-      } catch {
-        return false;
+  // Header back and Android's back both come here: one screen back in the
+  // flow, and out of the builder from where it was opened.
+  const handleBackPress = useCallback(() => {
+    if (view === VIEWS.home) {
+      navigation.goBack();
+    } else if (view === VIEWS.builtIn) {
+      discardThen(openedFromMenu ? () => navigation.goBack() : goHome);
+    } else if (view === VIEWS.review) {
+      if (loadedId) {
+        discardThen(openedFromMenu ? () => navigation.goBack() : goHome);
+      } else {
+        setStepIndex(LAST_STEP);
+        setView(VIEWS.step);
       }
+    } else if (fromReview) {
+      setFromReview(false);
+      setView(VIEWS.review);
+    } else if (stepIndex > 0) {
+      setStepIndex((i) => i - 1);
+    } else {
+      discardThen(startedNew ? () => navigation.goBack() : goHome);
     }
-    return false;
-  }, [backgroundType, backgroundColor, gradientStops]);
+    return true;
+  }, [
+    view,
+    navigation,
+    discardThen,
+    goHome,
+    loadedId,
+    fromReview,
+    stepIndex,
+    startedNew,
+    openedFromMenu,
+  ]);
+  useBackHandler(handleBackPress);
 
-  // Contrast analysis against current background
-  const contrastReport = useMemo(
-    () =>
-      checkThemeContrast({
-        backgroundType,
-        backgroundColor,
-        gradientStops,
-        translationColor,
-        transliterationColor,
-        vishraamLongColor,
-        vishraamShortColor,
-      }),
-    [
-      backgroundType,
-      backgroundColor,
-      gradientStops,
-      translationColor,
-      transliterationColor,
-      vishraamLongColor,
-      vishraamShortColor,
-    ]
+  const createTheme = () => {
+    startOver();
+    setStepIndex(0);
+    setFromReview(false);
+    setView(VIEWS.step);
+  };
+
+  const openTheme = useCallback(
+    (theme) => {
+      setDraft(draftFromTheme(theme, defaults));
+      setLoadedId(theme.id);
+      setBuiltIn(null);
+      setView(VIEWS.review);
+    },
+    [defaults]
   );
 
-  const contrastAgainstColor = useMemo(() => {
-    if (backgroundType === "gradient" && Array.isArray(gradientStops) && gradientStops.length > 0) {
-      return gradientStops[0];
-    }
-    return backgroundColor;
-  }, [backgroundType, gradientStops, backgroundColor]);
+  const openBuiltIn = useCallback(
+    (theme) => {
+      setDraft(defaults);
+      setLoadedId(null);
+      setBuiltIn(builtInChoiceFor(theme.id, themeBackgrounds));
+      setView(VIEWS.builtIn);
+    },
+    [defaults, themeBackgrounds]
+  );
+  // A built-in theme the backend withdrew while it was open leaves the builder.
+  useEffect(() => {
+    if (builtIn && !builtInTheme) goHome();
+  }, [builtIn, builtInTheme, goHome]);
 
-  const activeThemeName = useMemo(() => {
-    if (!activeThemeId) return "";
-    const found = savedThemes.find((t) => t.id === activeThemeId);
-    return found ? found.name : "";
-  }, [activeThemeId, savedThemes]);
+  const confirmDelete = useConfirmDeleteTheme();
+
+  const confirmReset = useCallback(
+    () =>
+      showConfirm({
+        title: STRINGS.reset_theme_settings,
+        message: STRINGS.reset_theme_message,
+        cancelText: STRINGS.cancel,
+        confirmText: STRINGS.reset,
+        destructive: true,
+        onConfirm: () => {
+          startOver();
+          setStepIndex(0);
+          setFromReview(false);
+          setView(VIEWS.step);
+        },
+      }),
+    [startOver]
+  );
+
+  // Puts a saved theme on the app and closes the builder.
+  const wear = (theme) => {
+    dispatch(setCustomTheme(theme));
+    dispatch(applyTheme(CUSTOM_THEME_ID));
+    navigation.goBack();
+  };
+
+  const onNamed = (name, { asNew }) => {
+    if (nameDialog.mode === SAVE_MODES.rename) {
+      dispatch(renameCustomTheme(nameDialog.theme.id, name));
+      return;
+    }
+    const id = loadedId && !asNew ? loadedId : newThemeId(savedThemes);
+    const saved = definitionFromDraft(draft, { id, name });
+    dispatch(saveCustomTheme(saved));
+    if (nameDialog.mode === SAVE_MODES.saveAndApply) {
+      wear(saved);
+      return;
+    }
+    // Saved over the theme the app is wearing: its colours change with it,
+    // and choosing it again brings its letters and its size too.
+    if (id === appliedId) dispatch(applyTheme(CUSTOM_THEME_ID));
+    // Kept for later: back to the themes, where it is now listed.
+    goHome();
+  };
+
+  // The picture chosen for the opened built-in theme, and its crop, kept.
+  const saveBuiltIn = () => {
+    dispatch(setThemeBackground(builtIn.id, builtInChoice));
+    goHome();
+  };
+
+  const applyBuiltIn = () => {
+    dispatch(setThemeBackground(builtIn.id, builtInChoice));
+    dispatch(applyTheme(builtInTheme.value));
+    navigation.goBack();
+  };
+
+  const applyDraft = () => {
+    if (!loadedTheme) {
+      setNameDialog({ mode: SAVE_MODES.saveAndApply });
+      return;
+    }
+    if (!isDirty) {
+      wear(loadedTheme);
+      return;
+    }
+    const saved = definitionFromDraft(draft, { id: loadedTheme.id, name: loadedTheme.name });
+    dispatch(saveCustomTheme(saved));
+    wear(saved);
+  };
+
+  // The colour a field shows: the one picked, or the one worked out for it.
+  const shownColor = (key) =>
+    draft[key] ?? (report.theme && COLOR_FIELDS[key].automatic?.(report.theme)) ?? c.textPrimary;
+
+  const colorField = (key) => ({
+    key,
+    label: STRINGS[COLOR_FIELDS[key].labelKey],
+    color: shownColor(key),
+    automatic: draft[key] === null,
+    onPress: () => setPicking(key),
+  });
+
+  // Header actions are icons, like the reset in Edit Bani Order: a text label
+  // there took so much of the bar that a translated title broke mid-word.
+  const headerAction = ({ Icon, label, onPress, testID }) => (
+    <Pressable
+      key={testID}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      hitSlop={layout.hitSlop}
+      testID={testID}
+      style={({ pressed }) => ({
+        width: layout.header.actionSize,
+        height: layout.header.actionSize,
+        alignItems: "center",
+        justifyContent: "center",
+        opacity: pressed ? 0.6 : 1,
+      })}
+    >
+      <Icon size={layout.header.iconSize} color={c.headerFg} />
+    </Pressable>
+  );
+  const resetAction = headerAction({
+    Icon: RefreshIcon,
+    label: STRINGS.reset_theme_settings,
+    onPress: confirmReset,
+    testID: "reset-theme",
+  });
+  // Out of making or editing a theme from any of its screens, back to where it
+  // was started — asking first when there are changes to drop.
+  const exitAction = headerAction({
+    Icon: CloseIcon,
+    label: STRINGS.exit,
+    onPress: () => discardThen(startedNew || openedFromMenu ? () => navigation.goBack() : goHome),
+    testID: "exit-theme",
+  });
+
+  // ── One question ──────────────────────────────────────────────────────────
+
+  const colorStep = (field) => {
+    const item = COLOR_FIELDS[field];
+    const auto = automaticTheme([field]);
+    const automatic = auto ? item.automatic(auto) : shownColor(field);
+    return (
+      <ColorStep
+        label={STRINGS[item.labelKey]}
+        value={draft[field]}
+        automatic={automatic}
+        choices={colorChoices(field, shown, report.theme, automatic)}
+        onChange={(hex) => update({ [field]: hex })}
+        onCustom={() => setPicking(field)}
+        testID={`swatch-${field}`}
+      />
+    );
+  };
+
+  const stepContent = (step) => {
+    switch (step.key) {
+      case "background":
+        return (
+          <BackgroundStep
+            backgroundType={draft.backgroundType}
+            backgroundColor={draft.backgroundColor}
+            ownGround={defaults.backgroundColor}
+            gradientStops={draft.gradientStops}
+            gradientDirectionKey={draft.gradientDirectionKey}
+            backgroundImage={draft.backgroundImage}
+            backgroundPresetId={draft.backgroundPresetId}
+            imageOnDevice={imageOnDevice}
+            backgroundImageOpacity={draft.backgroundImageOpacity}
+            backgroundImageLayout={draft.backgroundImageLayout}
+            onChange={update}
+          />
+        );
+      case "letters":
+        return (
+          <LettersStep
+            fontFamily={draft.fontFamily}
+            fontFaces={fontFaces}
+            onChange={(fontFamily) => update({ fontFamily })}
+          />
+        );
+      case "size":
+        return (
+          <SizeStep
+            value={themeSize}
+            sizes={fontSizes}
+            onChange={(size) => update({ fontSize: size })}
+          />
+        );
+      case "align":
+        return (
+          <AlignStep value={draft.verseAlign} onChange={(verseAlign) => update({ verseAlign })} />
+        );
+      case "vishraam": {
+        const auto = automaticTheme(["vishraamLongColor", "vishraamShortColor"]);
+        return report.theme ? (
+          <PausesStep
+            theme={report.theme}
+            value={{ long: draft.vishraamLongColor, short: draft.vishraamShortColor }}
+            automatic={{
+              long: auto?.vishraam.main ?? shownColor("vishraamLongColor"),
+              short: auto?.vishraam.yamki ?? shownColor("vishraamShortColor"),
+            }}
+            choices={pauseChoices(shown, auto ?? report.theme)}
+            fields={[colorField("vishraamLongColor"), colorField("vishraamShortColor")]}
+            onChange={({ long, short }) =>
+              update({ vishraamLongColor: long, vishraamShortColor: short })
+            }
+          />
+        ) : null;
+      }
+      default:
+        return colorStep(step.field);
+    }
+  };
+
+  // ── The review: every question, and what it is now ───────────────────────
+
+  const swatch = (color) => <Swatch size={SUMMARY_SWATCH} ground={color} />;
+  const colorValue = (field) => {
+    if (draft[field] === null) return STRINGS.recommended;
+    const choices = colorChoices(field, shown, report.theme);
+    const id = choiceIdFor(draft[field], choices);
+    const named = choices.find((choice) => choice.id === id);
+    return named ? STRINGS[named.nameKey] : STRINGS.custom_color;
+  };
+  const backgroundValue = () => {
+    if (draft.backgroundType === "gradient") {
+      const blends = blendChoices();
+      const id = blendIdFor(draft.gradientStops, blends);
+      const named = blends.find((b) => b.id === id);
+      return `${STRINGS.background_blend} · ${
+        named ? STRINGS[named.nameKey] : STRINGS.custom_color
+      }`;
+    }
+    if (draft.backgroundType === "image") return STRINGS.background_picture;
+    const choices = groundChoices(defaults.backgroundColor);
+    const named = choices.find((g) => g.id === choiceIdFor(draft.backgroundColor, choices));
+    let name = STRINGS.custom_color;
+    if (named) name = named.nameKey ? STRINGS[named.nameKey] : STRINGS.recommended;
+    return `${STRINGS.background_plain} · ${name}`;
+  };
+  const pauseValue = () => {
+    const long = draft.vishraamLongColor;
+    const short = draft.vishraamShortColor;
+    if (long === null && short === null) return STRINGS.recommended;
+    const choices = pauseChoices(
+      shown,
+      automaticTheme(["vishraamLongColor", "vishraamShortColor"])
+    );
+    const named = choices.find((choice) => choice.id === pauseIdFor(long, short, choices));
+    return named
+      ? STRINGS.pause_pair
+          .replace("{long}", STRINGS[named.longKey])
+          .replace("{short}", STRINGS[named.shortKey])
+      : STRINGS.custom_colors;
+  };
+  const backgroundVisual = () => {
+    const direction = gradientDirection(draft.gradientDirectionKey);
+    return (
+      <Swatch
+        size={SUMMARY_SWATCH}
+        ground={draft.backgroundColor}
+        gradient={
+          draft.backgroundType === "gradient"
+            ? { stops: draft.gradientStops, start: direction.start, end: direction.end }
+            : null
+        }
+        image={
+          shown.backgroundType === "image" && shown.backgroundImage
+            ? themeImageUri(shown.backgroundImage)
+            : null
+        }
+        imageOpacity={draft.backgroundImageOpacity}
+      />
+    );
+  };
+  const openStep = (index) => {
+    setStepIndex(index);
+    setFromReview(true);
+    setView(VIEWS.step);
+  };
+  const reviewRows = () => {
+    const values = {
+      background: backgroundValue(),
+      letters: fontFaces.find((f) => f.key === draft.fontFamily)?.title ?? draft.fontFamily,
+      size: fontSizes.find((s) => s.key === themeSize)?.title ?? themeSize,
+      align: STRINGS[alignChoiceFor(draft.verseAlign).titleKey],
+      translation: colorValue("translationColor"),
+      transliteration: colorValue("transliterationColor"),
+      vishraam: pauseValue(),
+      accent: colorValue("accentColor"),
+    };
+    const visuals = {
+      background: backgroundVisual(),
+      letters: (
+        <RNText
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          // A picture of the letters, the size of the swatches beside it: the
+          // text size grows the words in the row, not this.
+          allowFontScaling={false}
+          style={{ fontFamily: draft.fontFamily, fontSize: SUMMARY_SWATCH, color: c.textPrimary }}
+        >
+          {/* ੴ in the encoding the Reader gives this font (see constants). */}
+          {draft.fontFamily === constant.BALOO_PAAJI ? "ੴ" : "<>"}
+        </RNText>
+      ),
+      size: <DecorativeIcon name="format-size" size={SUMMARY_SWATCH} color={c.textPrimary} />,
+      align: (
+        <DecorativeIcon
+          name={alignChoiceFor(draft.verseAlign).icon}
+          size={SUMMARY_SWATCH}
+          color={c.textPrimary}
+        />
+      ),
+      translation: swatch(shownColor("translationColor")),
+      transliteration: swatch(shownColor("transliterationColor")),
+      vishraam: (
+        <View style={{ flexDirection: "row" }}>
+          {swatch(shownColor("vishraamLongColor"))}
+          <View style={{ marginStart: -SUMMARY_SWATCH / 3 }}>
+            {swatch(shownColor("vishraamShortColor"))}
+          </View>
+        </View>
+      ),
+      accent: swatch(shownColor("accentColor")),
+    };
+    return STEPS.map((step, index) => ({
+      key: step.key,
+      label: STRINGS[step.labelKey],
+      value: values[step.key],
+      visual: visuals[step.key],
+      onPress: () => openStep(index),
+    }));
+  };
+
+  // ── The screen ───────────────────────────────────────────────────────────
+
+  let screen;
+  if (view === VIEWS.home) {
+    screen = (
+      <FlowScreen
+        headerTitle={STRINGS.theme_builder}
+        onBack={handleBackPress}
+        testID="builder-home"
+      >
+        <HomeView
+          savedThemes={savedThemes}
+          appliedThemeId={appliedId}
+          builtInThemes={builtInThemes}
+          appliedValue={themeSetting}
+          onCreate={createTheme}
+          onOpenTheme={openTheme}
+          onRenameTheme={(theme) => setNameDialog({ mode: SAVE_MODES.rename, theme })}
+          onDeleteTheme={confirmDelete}
+          onOpenBuiltIn={openBuiltIn}
+        />
+      </FlowScreen>
+    );
+  } else if (view === VIEWS.builtIn && builtInTheme) {
+    screen = (
+      <FlowScreen
+        headerTitle={builtInTheme.label}
+        onBack={handleBackPress}
+        hint={STRINGS.built_in_theme_picture_hint}
+        footer={
+          <FlowFooter
+            primary={{ title: STRINGS.use_this_theme, onPress: applyBuiltIn, testID: "use-theme" }}
+            secondary={[{ title: STRINGS.save_theme, onPress: saveBuiltIn, testID: "save-theme" }]}
+          />
+        }
+        testID="builder-built-in"
+      >
+        {builtInPreview ? (
+          <View style={{ marginHorizontal: -layout.screenGutter, marginTop: -layout.screenGutter }}>
+            <LivePreviewCard theme={builtInPreview} />
+          </View>
+        ) : null}
+        <BuiltInPictureSection
+          presetId={builtIn.presetId}
+          layout={builtIn.layout}
+          ground={builtInTheme.plain.background.color}
+          // A different picture starts uncropped.
+          onChange={(presetId) =>
+            setBuiltIn((b) => ({ ...b, presetId, layout: DEFAULT_PICTURE_LAYOUT }))
+          }
+          onLayoutChange={(crop) => setBuiltIn((b) => ({ ...b, layout: crop }))}
+        />
+      </FlowScreen>
+    );
+  } else if (view === VIEWS.review && report.theme) {
+    screen = (
+      <FlowScreen
+        headerTitle={STRINGS.theme_builder}
+        onBack={handleBackPress}
+        title={loadedTheme ? loadedTheme.name : STRINGS.review_title}
+        hint={STRINGS.review_hint}
+        headerActions={[resetAction, exitAction]}
+        footer={
+          <FlowFooter
+            primary={{ title: STRINGS.use_this_theme, onPress: applyDraft, testID: "use-theme" }}
+            secondary={[
+              {
+                title: STRINGS.save_theme,
+                onPress: () => setNameDialog({ mode: SAVE_MODES.save }),
+                testID: "save-theme",
+              },
+            ]}
+          />
+        }
+        testID="builder-review"
+      >
+        <ReviewView
+          previewTheme={report.theme}
+          fontSize={themeSize}
+          warnings={report.warnings}
+          hasImage={shown.backgroundType === "image" && Boolean(shown.backgroundImage)}
+          rows={reviewRows()}
+        />
+      </FlowScreen>
+    );
+  } else if (report.theme) {
+    const step = STEPS[stepIndex];
+    let nextTitle = STRINGS.NEXT;
+    if (fromReview) nextTitle = STRINGS.DONE;
+    else if (stepIndex === LAST_STEP) nextTitle = STRINGS.see_my_theme;
+    const next = () => {
+      if (fromReview || stepIndex === LAST_STEP) {
+        setFromReview(false);
+        setView(VIEWS.review);
+      } else {
+        setStepIndex((i) => i + 1);
+      }
+    };
+    screen = (
+      // Keyed by step, so each step opens at its top rather than scrolled to
+      // where the one before it was left.
+      <FlowScreen
+        key={step.key}
+        headerTitle={STRINGS.step_of
+          .replace("{current}", String(stepIndex + 1))
+          .replace("{total}", String(STEPS.length))}
+        onBack={handleBackPress}
+        progress={{ current: stepIndex + 1, total: STEPS.length }}
+        title={STRINGS[step.labelKey]}
+        hint={step.hintKey ? STRINGS[step.hintKey] : null}
+        headerActions={exitAction}
+        footer={<FlowFooter primary={{ title: nextTitle, onPress: next, testID: "step-next" }} />}
+        testID={`builder-step-${step.key}`}
+      >
+        <View style={{ marginHorizontal: -layout.screenGutter, marginTop: -layout.screenGutter }}>
+          {/* The size step draws the lines at the size being chosen. */}
+          <LivePreviewCard
+            theme={report.theme}
+            focus={step.focus}
+            fontSize={step.key === "size" ? themeSize : undefined}
+          />
+        </View>
+        {stepContent(step)}
+      </FlowScreen>
+    );
+  } else {
+    screen = null;
+  }
 
   return (
     <SafeArea backgroundColor={c.backgroundAlt} edges={["bottom", "left", "right"]}>
       <StatusBarComponent backgroundColor={c.backgroundAlt} />
-      <ScreenHeader
-        title={STRINGS.theme_builder || "Theme Builder"}
-        onBack={handleBackPress}
-        backAccessibilityLabel={STRINGS.GO_BACK}
-        showBorder={false}
-        actions={
-          <TouchableOpacity
-            onPress={handleResetToDefaults}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            style={styles.resetBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Reset Theme Settings"
-          >
-            <Text variant="label" style={{ color: c.textSecondary }}>
-              {STRINGS.reset || "Reset"}
-            </Text>
-          </TouchableOpacity>
-        }
-      />
-      <GradientDivider />
+      {screen}
 
-      <View
-        style={[
-          styles.container,
-          { backgroundColor: appTheme?.customGradient ? "transparent" : c.backgroundAlt },
-        ]}
-      >
-        <ScrollView
-          showsVerticalScrollIndicator={scrollViewProps.showsVerticalScrollIndicator}
-          contentContainerStyle={{ paddingBottom: 32 }}
-        >
-          {/* Live Preview Card */}
-          <LivePreviewCard
-            fontFamily={selectedFontFamily}
-            fontSizeKey={selectedFontSize}
-            backgroundType={backgroundType}
-            backgroundColor={backgroundColor}
-            gradientStops={gradientStops}
-            gradientStart={gradientCoords.start}
-            gradientEnd={gradientCoords.end}
-            backgroundImage={backgroundImage}
-            backgroundImageOpacity={backgroundImageOpacity}
-            isLightBg={isLightBg}
-            translationColor={translationColor}
-            transliterationColor={transliterationColor}
-            vishraamLongColor={vishraamLongColor}
-            vishraamShortColor={vishraamShortColor}
-          />
-
-          {/* Contrast & Visibility Warning Banner */}
-          <ContrastWarningBanner warnings={contrastReport.warnings} />
-
-          {/* Saved Themes Section */}
-          <SavedThemesSection
-            savedThemes={savedThemes}
-            activeThemeId={activeThemeId}
-            onSelectTheme={handleSelectTheme}
-            onEditTheme={handleEditTheme}
-            onDeleteTheme={handleDeleteTheme}
-            onNewTheme={handleNewTheme}
-          />
-
-          {/* Typography Controls (Font Size & Font Family) */}
-          <TypographySection
-            fontSize={selectedFontSize}
-            fontFamily={selectedFontFamily}
-            fontSizes={fontSizes}
-            fontFaces={fontFaces}
-            onFontSizeChange={setSelectedFontSize}
-            onFontFamilyChange={setSelectedFontFamily}
-          />
-
-          {/* Background Customization (Solid & Gradient) */}
-          <BackgroundSection
-            backgroundType={backgroundType}
-            backgroundColor={backgroundColor}
-            gradientStops={gradientStops}
-            gradientDirectionKey={gradientDirectionKey}
-            backgroundImage={backgroundImage}
-            backgroundImageOpacity={backgroundImageOpacity}
-            onTypeChange={setBackgroundType}
-            onColorChange={setBackgroundColor}
-            onGradientChange={setGradientStops}
-            onDirectionChange={setGradientDirectionKey}
-            onImageChange={setBackgroundImage}
-            onImageOpacityChange={setBackgroundImageOpacity}
-          />
-
-          {/* Scripture Text Colors (Translation & Transliteration) */}
-          <TextColorsSection
-            translationColor={translationColor}
-            transliterationColor={transliterationColor}
-            translationWarning={contrastReport.items.translation.isWarning}
-            transliterationWarning={contrastReport.items.transliteration.isWarning}
-            onPickTranslation={() => setActivePicker("translation")}
-            onPickTransliteration={() => setActivePicker("transliteration")}
-          />
-
-          {/* Vishram (Pause) Colors */}
-          <VishramColorsSection
-            vishraamLongColor={vishraamLongColor}
-            vishraamShortColor={vishraamShortColor}
-            vishraamLongWarning={contrastReport.items.vishraamLong.isWarning}
-            vishraamShortWarning={contrastReport.items.vishraamShort.isWarning}
-            onPickLong={() => setActivePicker("vishraamLong")}
-            onPickShort={() => setActivePicker("vishraamShort")}
-          />
-        </ScrollView>
-
-        {/* Pinned Bottom Actions */}
-        <ThemeBuilderActions
-          onPreview={() => setIsPreviewModalVisible(true)}
-          onSave={() => setIsSaveModalVisible(true)}
-          onApply={handleSaveAndApply}
-        />
-      </View>
-
-      {/* Save Custom Theme Modal */}
       <SaveThemeModal
-        visible={isSaveModalVisible}
-        initialName={activeThemeName}
-        onSave={handleSaveThemeWithName}
-        onClose={() => setIsSaveModalVisible(false)}
-      />
-
-      {/* Full Preview Modal */}
-      <ThemePreviewModal
-        visible={isPreviewModalVisible}
-        onClose={() => setIsPreviewModalVisible(false)}
-        fontFamily={selectedFontFamily}
-        fontSizeKey={selectedFontSize}
-        backgroundType={backgroundType}
-        backgroundColor={backgroundColor}
-        gradientStops={gradientStops}
-        gradientStart={gradientCoords.start}
-        gradientEnd={gradientCoords.end}
-        backgroundImage={backgroundImage}
-        backgroundImageOpacity={backgroundImageOpacity}
-        isLightBg={isLightBg}
-        translationColor={translationColor}
-        transliterationColor={transliterationColor}
-        vishraamLongColor={vishraamLongColor}
-        vishraamShortColor={vishraamShortColor}
-      />
-
-      {/* Scripture Text & Vishram Color Picker Modal */}
-      <ColorPickerModal
-        visible={activePicker !== null}
-        contrastAgainstColor={contrastAgainstColor}
-        minRequiredContrast={
-          activePicker === "vishraamLong" || activePicker === "vishraamShort" ? 3.0 : 4.5
+        visible={nameDialog !== null}
+        mode={nameDialog?.mode}
+        initialName={
+          nameDialog?.mode === SAVE_MODES.rename
+            ? nameDialog.theme.name
+            : loadedTheme?.name ?? suggestedName(STRINGS.suggested_theme_name, savedThemes)
         }
-        title={(() => {
-          if (activePicker === "translation") return STRINGS.translations || "Translation Color";
-          if (activePicker === "transliteration") {
-            return STRINGS.transliteration || "Transliteration Color";
-          }
-          if (activePicker === "vishraamLong") return "Long Vishram Color";
-          if (activePicker === "vishraamShort") return "Short Vishram Color";
-          return "Pick Color";
-        })()}
-        initialColor={(() => {
-          if (activePicker === "translation") return translationColor;
-          if (activePicker === "transliteration") return transliterationColor;
-          if (activePicker === "vishraamLong") return vishraamLongColor;
-          if (activePicker === "vishraamShort") return vishraamShortColor;
-          return "";
-        })()}
-        onSelect={(hex) => {
-          if (activePicker === "translation") {
-            setTranslationColor(hex);
-          } else if (activePicker === "transliteration") {
-            setTransliterationColor(hex);
-          } else if (activePicker === "vishraamLong") {
-            setVishraamLongColor(hex);
-          } else if (activePicker === "vishraamShort") {
-            setVishraamShortColor(hex);
-          }
-          setActivePicker(null);
-        }}
-        onClose={() => setActivePicker(null)}
+        canOverwrite={Boolean(loadedTheme)}
+        onSave={onNamed}
+        onClose={() => setNameDialog(null)}
+      />
+
+      <ColorPickerModal
+        visible={picking !== null}
+        title={picking ? STRINGS[COLOR_FIELDS[picking].labelKey] : ""}
+        initialColor={picking ? shownColor(picking) : undefined}
+        automatic={picking ? draft[picking] === null : false}
+        onAutomatic={
+          picking && COLOR_FIELDS[picking].automatic ? () => update({ [picking]: null }) : null
+        }
+        onSelect={(hex) => update({ [picking]: hex })}
+        onClose={() => setPicking(null)}
       />
     </SafeArea>
   );
@@ -635,8 +909,17 @@ const ThemeBuilder = ({ navigation }) => {
 ThemeBuilder.propTypes = {
   navigation: PropTypes.shape({
     goBack: PropTypes.func.isRequired,
-    navigate: PropTypes.func.isRequired,
+    setOptions: PropTypes.func,
   }).isRequired,
+  route: PropTypes.shape({
+    params: PropTypes.shape({
+      start: PropTypes.oneOf(["new"]),
+      /** A saved theme's id, opened on its review. */
+      edit: PropTypes.string,
+      /** One of our themes' record id, opened on its picture. */
+      builtIn: PropTypes.string,
+    }),
+  }),
 };
 
 export default ThemeBuilder;

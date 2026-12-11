@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { baniItems, defaultPothi } from "@common/pothi/model";
 import { to24h } from "@common/reminders/time";
 import { constant, actions, logError } from "@common";
+import { reportTokenRejected } from "../../common/sso/sessionRejection";
 import { readToken } from "../../common/sso/tokenStore";
 import {
   getOrCreateSummary,
@@ -39,6 +40,13 @@ const latestUrl = () =>
 const syncUrl = () =>
   constant.DASHBOARD_SYNC_API_URL || `${constant.DASHBOARD_API_BASE_URL || ""}/dashboard/cache`;
 
+// A 401 here is the token being refused, not this call: the session hears of
+// it (sso/sessionRejection), and the caller gets its usual answer.
+const refused = (token, result) => {
+  reportTokenRejected(token);
+  return result;
+};
+
 const fetchLatest = async () => {
   const token = await readToken();
   if (!token) return { unauthorized: true };
@@ -54,7 +62,7 @@ const fetchLatest = async () => {
         Authorization: `Bearer ${token}`,
       },
     });
-    if (res.status === 401) return { unauthorized: true };
+    if (res.status === 401) return refused(token, { unauthorized: true });
     if (res.status === 404) return { notFound: true };
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return { data: await res.json() };
@@ -261,7 +269,7 @@ export const getDashboardState = async (monthKey) => {
       signal: controller.signal,
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     });
-    if (res.status === 401) return { status: "unauthorized" };
+    if (res.status === 401) return refused(token, { status: "unauthorized" });
     if (!res.ok) return { status: "failed", httpStatus: res.status };
     return { status: "ok", state: await res.json() };
   } catch (err) {
@@ -700,7 +708,7 @@ export const pushDailyActivity = async (body) => {
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify(body),
     });
-    if (res.status === 401) return { ok: false, unauthorized: true, status: 401 };
+    if (res.status === 401) return refused(token, { ok: false, unauthorized: true, status: 401 });
     if (!res.ok) return { ok: false, status: res.status };
     return { ok: true };
   } catch (err) {
@@ -731,7 +739,7 @@ export const pushDashboardCache = async (body) => {
       },
       body: JSON.stringify(body),
     });
-    if (res.status === 401) return { ok: false, unauthorized: true, status: 401 };
+    if (res.status === 401) return refused(token, { ok: false, unauthorized: true, status: 401 });
     if (!res.ok) {
       // REPORTED, not thrown. A throw here became a `logError` in the caller —
       // i.e. a Crashlytics entry and a header that said "never synced", with

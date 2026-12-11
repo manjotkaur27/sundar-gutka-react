@@ -150,6 +150,8 @@ jest.mock("react-native-fs", () => ({
   copyFile: jest.fn(() => Promise.resolve()),
   readDir: jest.fn(() => Promise.resolve([])),
   stat: jest.fn(() => Promise.resolve({ isFile: () => true, size: 0 })),
+  // The first bytes of a JPEG, base64.
+  read: jest.fn(() => Promise.resolve("/9j/4AAQSkZJ")),
 }));
 
 // Mock react-native-track-player to avoid ESM/native module parsing in Jest

@@ -25,7 +25,7 @@ export const createIconsMock = (iconOverrides = {}) => ({
   MusicNoteIcon: () => null,
   PauseIcon: () => null,
   PlayIcon: () => null,
-  plusIcon: () => null,
+  PlusIcon: () => null,
   RefreshIcon: () => null,
   StopIcon: () => null,
   ...iconOverrides,

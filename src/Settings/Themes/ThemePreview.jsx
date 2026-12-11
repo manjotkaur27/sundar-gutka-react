@@ -3,6 +3,7 @@ import { View, ImageBackground, StyleSheet, Text as RNText } from "react-native"
 import LinearGradient from "react-native-linear-gradient";
 import { readerThemeShape } from "@theme/reader";
 import { constant } from "@common";
+import ThemePicture from "./ThemePicture";
 
 // A miniature of the reading surface, rendered from a theme record and nothing
 // else. Deliberately not a shipped thumbnail image:
@@ -230,6 +231,20 @@ const ThemePreview = ({ theme }) => {
       </RNText>
     </View>
   );
+
+  // A picture the user cropped is drawn with that crop, as the Reader draws it.
+  if (background.imagePlacement && isRenderableInRN(background.image)) {
+    return (
+      <View style={[styles.surface, { backgroundColor: background.color }]}>
+        <ThemePicture
+          source={toImageSource(background.image)}
+          opacity={background.imageOpacity}
+          layout={background.imagePlacement}
+        />
+        {body}
+      </View>
+    );
+  }
 
   // A texture theme layers the image over its ground at the theme's own opacity,
   // mirroring how gutkahtml paints it in the WebView.

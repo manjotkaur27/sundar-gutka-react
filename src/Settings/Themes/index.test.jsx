@@ -1,11 +1,15 @@
 import React from "react";
 
-import { render, fireEvent } from "@testing-library/react-native";
+import { act, render, fireEvent } from "@testing-library/react-native";
 import { ALL_THEMES as READER_THEMES } from "@theme/reader/__fixtures__/allThemes";
 import { remoteThemeRows } from "@theme/reader/__fixtures__/remoteThemes";
 import { mergeThemeRegistry } from "@theme/reader/registry";
 
 import { getMockDispatch, setMockState } from "@common/test-utils/mocks/react-redux";
+
+import { showConfirm } from "@common";
+
+import { Sheet } from "../../common/components/ui";
 
 import { themeOptions } from "./options";
 import ThemePreview from "./ThemePreview";
@@ -13,10 +17,18 @@ import ThemePreview from "./ThemePreview";
 import Themes from "./index";
 
 jest.mock("react-native-linear-gradient", () => "LinearGradient");
+// The preset catalog is fetched by its own hook; these screens are not about that.
+jest.mock("../../services/themePresets/useThemePresets", () => ({
+  usePresetPickerRefresh: () => {},
+  reconcilePresetFiles: jest.fn(() => Promise.resolve()),
+  releaseTriedPresets: () => {},
+}));
 
 jest.mock("@common/actions", () => ({
   applyTheme: jest.fn((value) => ({ type: "SET_THEME", value })),
   setCustomTheme: jest.fn((value) => ({ type: "SET_CUSTOM_THEME", value })),
+  renameCustomTheme: jest.fn((id, name) => ({ type: "RENAME_CUSTOM_THEME", id, name })),
+  deleteCustomTheme: jest.fn((id) => ({ type: "DELETE_CUSTOM_THEME", value: id })),
 }));
 
 // The shared @common mock covers SafeArea, StatusBarComponent and the common
@@ -40,6 +52,18 @@ jest.mock("@common", () => {
       light: "Light",
       dark: "Dark",
       create_theme: "Create Theme",
+      theme_builder: "Theme Builder",
+      no_background_picture: "None",
+      EDIT: "Edit",
+      SAVE: "Save",
+      rename: "Rename",
+      delete: "Delete",
+      rename_theme: "Rename Theme",
+      theme_name_label: "Theme name",
+      theme_name_placeholder: "My theme",
+      theme_actions_named: "More actions for {name}",
+      delete_theme_title: "Delete theme?",
+      delete_theme_message: "“{name}” will be deleted. This cannot be undone.",
     },
   };
 });
@@ -108,9 +132,15 @@ describe("Theme picker", () => {
     });
   });
 
-  it("navigates to ThemeBuilder when Create Theme is pressed", () => {
+  it("opens the Theme Builder on its first question when Create Theme is pressed", () => {
     const { getByRole } = open();
     fireEvent.press(getByRole("button", { name: "Create Theme" }));
+    expect(navigation.navigate).toHaveBeenCalledWith("ThemeBuilder", { start: "new" });
+  });
+
+  it("opens the Theme Builder's own first screen from the + in the header", () => {
+    const { getByRole } = open();
+    fireEvent.press(getByRole("button", { name: "Theme Builder" }));
     expect(navigation.navigate).toHaveBeenCalledWith("ThemeBuilder");
   });
 });
@@ -184,5 +214,130 @@ describe("ThemePreview", () => {
     expect(isRenderableInRN(42)).toBe(true);
     expect(isRenderableInRN("https://example.com/paper.png")).toBe(true);
     expect(isRenderableInRN(null)).toBe(false);
+  });
+});
+
+// The picture behind each of our themes is chosen in the Theme Builder; this
+// screen only shows it.
+describe("Pictures behind our themes", () => {
+  const dawn = {
+    id: "dawn",
+    names: { en: "Golden dawn" },
+    opacity: 0.25,
+    version: "111111111111",
+  };
+  const withPictures = (state) =>
+    setMockState({
+      theme: "Default",
+      language: "en-US",
+      remoteThemes: { themes: remoteThemeRows },
+      themePresets: { list: [dawn] },
+      themeBackgrounds: {},
+      presetFiles: {},
+      ...state,
+    });
+
+  beforeEach(() => jest.clearAllMocks());
+
+  it("previews a theme's tile with the picture chosen for it", () => {
+    withPictures({
+      themeBackgrounds: { blue: "dawn" },
+      presetFiles: { dawn: "preset-dawn-111111111111.jpg" },
+    });
+    const { UNSAFE_getAllByType: getAllByType } = open();
+    const previews = getAllByType(ThemePreview).map((p) => p.props.theme);
+    const blue = previews.find((t) => t?.id === "blue");
+    expect(blue.customImage).toMatchObject({ name: "preset-dawn-111111111111.jpg" });
+    expect(previews.find((t) => t?.id === "light").customImage).toBeFalsy();
+  });
+
+  it("offers no picture controls of its own", () => {
+    withPictures({ themeBackgrounds: { light: "dawn" } });
+    const { queryByTestId, queryAllByText } = open();
+    expect(queryByTestId("theme-background-light")).toBeNull();
+    expect(queryAllByText("Golden dawn")).toHaveLength(0);
+  });
+});
+
+describe("Each theme's menu", () => {
+  const night = {
+    id: "custom_1",
+    name: "Night",
+    backgroundType: "solid",
+    backgroundColor: "#131416",
+  };
+  const more = (screen, name) => fireEvent.press(screen.getByLabelText(`More actions for ${name}`));
+  // The sheet reports itself gone once its closing slide has finished.
+  const sheetGone = (screen) => act(() => screen.UNSAFE_getByType(Sheet).props.onDismiss());
+  // A row, and the sheet then leaving the screen.
+  const choose = (screen, key) => {
+    fireEvent.press(screen.getByTestId(`theme-menu-${key}`));
+    sheetGone(screen);
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    setMockState({
+      theme: "Default",
+      language: "en-US",
+      remoteThemes: { themes: remoteThemeRows },
+      savedCustomThemes: [night],
+    });
+  });
+
+  it("gives every theme a menu button naming it, except System, which has nothing to edit", () => {
+    const screen = open();
+    expect(screen.queryByLabelText("More actions for System default")).toBeNull();
+    expect(screen.getByLabelText("More actions for Light")).toBeTruthy();
+    expect(screen.getByLabelText("More actions for Night")).toBeTruthy();
+  });
+
+  it("offers only Edit for one of ours, which opens its picture in the builder", () => {
+    const screen = open();
+    more(screen, "Light");
+    expect(screen.queryByTestId("theme-menu-rename")).toBeNull();
+    expect(screen.queryByTestId("theme-menu-delete")).toBeNull();
+    choose(screen, "edit");
+    expect(navigation.navigate).toHaveBeenCalledWith("ThemeBuilder", { builtIn: "light" });
+  });
+
+  it("opens the user's own theme on its review from Edit", () => {
+    const screen = open();
+    more(screen, "Night");
+    choose(screen, "edit");
+    expect(navigation.navigate).toHaveBeenCalledWith("ThemeBuilder", { edit: "custom_1" });
+  });
+
+  it("renames the user's own theme in a dialog that starts from its name", () => {
+    const screen = open();
+    more(screen, "Night");
+    choose(screen, "rename");
+    expect(screen.getByDisplayValue("Night")).toBeTruthy();
+  });
+
+  it("asks before deleting the user's own theme", () => {
+    const screen = open();
+    more(screen, "Night");
+    choose(screen, "delete");
+    expect(showConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({ destructive: true, title: "Delete theme?" })
+    );
+  });
+
+  it("opens the menu on a long press too", () => {
+    const screen = open();
+    fireEvent(screen.getByLabelText("Night — Theme"), "longPress");
+    expect(screen.getByTestId("theme-menu-delete")).toBeTruthy();
+  });
+
+  it("waits until the menu has left the screen before acting", () => {
+    // On iOS the next window would be refused while the sheet is still up; on
+    // Android a screen pushed then was left undrawn.
+    const screen = open();
+    more(screen, "Night");
+    fireEvent.press(screen.getByTestId("theme-menu-edit"));
+    expect(navigation.navigate).not.toHaveBeenCalled();
+    sheetGone(screen);
+    expect(navigation.navigate).toHaveBeenCalledWith("ThemeBuilder", { edit: "custom_1" });
   });
 });

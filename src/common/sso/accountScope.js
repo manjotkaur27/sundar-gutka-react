@@ -49,10 +49,12 @@ import {
   DASHBOARD_PAYLOAD_HASH_KEY,
   RESTORED_TOP_BANIS_KEY,
 } from "../../services/dashboard/syncKeys";
-import { clearUserData } from "../actions";
+import { pruneThemeImages, resetThemeImageCache } from "../../theme/reader/customThemeImage";
+import { clearUserData, leaveCustomTheme } from "../actions";
 import constant from "../constant";
 import { logError } from "../firebase/crashlytics";
 import { cancelAllReminders } from "../notifications";
+import { clearingAccountData } from "../sync/accountBoundary";
 
 // Which account the data currently on this device belongs to. Email, because
 // that is what the backend resolves an SSO token to (its auth guard upserts the
@@ -97,15 +99,35 @@ export const isAccountChange = (email, lastAccount) => {
 /**
  * Wipe everything that belongs to a person rather than to this phone.
  *
+ * The account's Theme Builder themes go too, with their photos: they are the
+ * person's, and a photo of theirs left on a shared phone is theirs on show. A
+ * custom theme the app is wearing is one of them, so the app goes back to its
+ * default theme first.
+ *
  * Deliberately NOT wiped: downloaded audio (real files on disk — clearing the
- * registry would orphan them), and every display preference (theme, font size,
- * language). Those describe how this phone is set up, not who is holding it.
+ * registry would orphan them), and every display preference (a built-in theme,
+ * font size, language). Those describe how this phone is set up, not who is
+ * holding it.
  */
 export const purgeLocalUserData = async (dispatch) => {
   // Deliberately does NOT touch the analytics database any more. Switching
   // accounts changes which FILE is open (switchAnalyticsAccount below); the
   // outgoing account's history stays exactly where it is.
-  dispatch(clearUserData());
+  //
+  // Marked as an account boundary so the sync watchers do not queue the wipe
+  // as the user deleting everything (see sync/accountBoundary) — nor the move
+  // to the default theme as the user choosing it, which would carry it into
+  // the account at the next sign-in. The account's own copy of all of it
+  // comes back from the server then.
+  clearingAccountData(() => {
+    dispatch(leaveCustomTheme());
+    dispatch(clearUserData());
+  });
+
+  // No theme on the phone names a photo now. Presets are the phone's, and
+  // pruning keeps them.
+  resetThemeImageCache();
+  await pruneThemeImages([]);
 
   // A's reminders are already scheduled with the OS. Redux forgetting them does
   // not unschedule them — without this, B keeps getting A's notifications.

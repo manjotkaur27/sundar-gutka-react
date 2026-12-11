@@ -1,3 +1,4 @@
+import { joinAccountTheme, sanitizeCustomTheme } from "../../theme/reader/customTheme";
 import * as actionTypes from "../actions/actionTypes";
 
 // Settings across devices — the pure half.
@@ -23,6 +24,15 @@ import * as actionTypes from "../actions/actionTypes";
 // first is a privacy decision made per device; the download rules describe
 // this phone's plan and storage; the maps are large and per-bani rather than
 // preferences; and the Home font is forced by HomeScreen on every visit.
+//
+// The applied custom theme (`customThemeConfig`) syncs with `theme`, so a
+// second device that receives "custom" also receives what it looks like. It is
+// a few hundred bytes, well inside the server's 8 KB cap per value. Its picture
+// travels as the account's id for it (`backgroundImageId`); the name of the
+// file on this phone is left out — it means nothing anywhere else — and an
+// arriving theme takes this phone's file for the same picture from its saved
+// copy. The SAVED custom themes sync per theme, on their own: see
+// customThemes/syncModel.
 
 /**
  * Setting key → the action type that writes it. The value is applied with a
@@ -37,6 +47,8 @@ export const SYNCED_SETTINGS = Object.freeze({
   transliterationLanguage: actionTypes.SET_TRANSLITERATION,
   isTransliteration: actionTypes.TOGGLE_TRANSLITERATION,
   theme: actionTypes.SET_THEME,
+  customThemeConfig: actionTypes.SET_CUSTOM_THEME,
+  themeBackgrounds: actionTypes.SET_THEME_BACKGROUNDS,
   isStatusBar: actionTypes.TOGGLE_STATUS_BAR,
   isScreenAwake: actionTypes.TOGGLE_SCREEN_AWAKE,
   isAutoScroll: actionTypes.TOGGLE_AUTO_SCROLL,
@@ -62,11 +74,29 @@ export const SYNCED_SETTING_KEYS = Object.freeze(Object.keys(SYNCED_SETTINGS));
 
 export const emptySettingsSync = () => ({ clocks: {}, base: {}, lastSyncedAt: 0 });
 
-/** The synced settings as the store holds them right now. */
+// Settings holding a part that belongs to this phone alone: how the value
+// leaves the phone, and how an arriving one is joined to that part again.
+const withoutLocalImage = (theme) => {
+  if (!theme || typeof theme !== "object") return theme;
+  const { backgroundImage, ...rest } = theme;
+  return rest;
+};
+const DEVICE_PARTS = {
+  customThemeConfig: {
+    out: withoutLocalImage,
+    in: (value, state) => {
+      const theme = sanitizeCustomTheme(value);
+      const saved = theme?.id && (state?.savedCustomThemes || []).find((t) => t.id === theme.id);
+      return joinAccountTheme(theme, saved || null);
+    },
+  },
+};
+
+/** The synced settings as they travel: the store's values, minus phone-only parts. */
 export const snapshotSettings = (state) => {
   const snap = {};
   SYNCED_SETTING_KEYS.forEach((key) => {
-    snap[key] = state[key];
+    snap[key] = DEVICE_PARTS[key] ? DEVICE_PARTS[key].out(state[key]) : state[key];
   });
   return snap;
 };
@@ -109,13 +139,14 @@ export const buildSyncPayload = ({ snapshot, meta }) => ({
  * Fold a server snapshot into this device: which raw actions to dispatch, and
  * the new sync meta. A setting whose server clock is not newer than what this
  * device holds is left alone; one this build does not know is ignored, so a
- * newer app's settings never crash an older one.
+ * newer app's settings never crash an older one. `state` is the whole store,
+ * for joining an arriving value to the parts of it only this phone holds.
  *
  * @param {{ settings: Record<string, {value: unknown, updatedAt: number}>, syncedAt: number }} result
- * @param {{ snapshot: object, meta: object }} local
+ * @param {{ snapshot: object, meta: object, state?: object }} local
  * @returns {{ actions: Array<{type: string, value: unknown}>, meta: object }}
  */
-export const applySyncResult = (result, { snapshot, meta }) => {
+export const applySyncResult = (result, { snapshot, meta, state }) => {
   const actions = [];
   const base = { ...meta.base };
   const clocks = { ...meta.clocks };
@@ -126,14 +157,20 @@ export const applySyncResult = (result, { snapshot, meta }) => {
     if (!remote || typeof remote.updatedAt !== "number") return;
     const seen = base[key] || 0;
     base[key] = Math.max(seen, remote.updatedAt);
+    // A server copy this device has already seen is not news. Whatever the
+    // device holds now is either that copy or a change made since — and a
+    // change made since must stand even before its clock is stamped (that
+    // waits for the edit to settle), or a sync landing in that moment would
+    // put the old value back and the edit would be lost.
+    if (remote.updatedAt <= seen) return;
     // Newer on the server than anything this device has sent or seen: adopt.
     // A local edit made after this device's last sync keeps its own clock and
     // wins if it is later; the next push carries it up.
     const localClock = clocks[key] || 0;
-    if (remote.updatedAt <= seen && sameValue(snapshot[key], remote.value)) return;
     if (localClock > remote.updatedAt) return;
     if (!sameValue(snapshot[key], remote.value)) {
-      actions.push({ type: SYNCED_SETTINGS[key], value: remote.value });
+      const value = DEVICE_PARTS[key] ? DEVICE_PARTS[key].in(remote.value, state) : remote.value;
+      actions.push({ type: SYNCED_SETTINGS[key], value });
     }
     // The device now holds the server's copy; its own clock is spent.
     delete clocks[key];

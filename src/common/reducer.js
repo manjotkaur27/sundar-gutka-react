@@ -1,9 +1,16 @@
 import { combineReducers } from "@reduxjs/toolkit";
+import { joinAccountTheme, pairThemeImage, sanitizeCustomTheme } from "@theme/reader/customTheme";
+import {
+  emptyThemeBackgrounds,
+  sanitizePresets,
+  sanitizeThemeBackgrounds,
+} from "@theme/reader/themePresets";
 import * as actionTypes from "./actions/actionTypes";
 import constant from "./constant";
+import { emptyCustomThemesSync } from "./customThemes/syncModel";
 import * as pothiModel from "./pothi/model";
 import { emptyRemindersSync } from "./reminders/syncModel";
-import { emptySettingsSync } from "./settings/syncModel";
+import { emptySettingsSync, sameValue } from "./settings/syncModel";
 import * as outbox from "./sync/outboxModel";
 
 const createReducer =
@@ -55,8 +62,173 @@ const theme = createReducer(constant.Default, {
   [actionTypes.SET_THEME]: (state, action) => action.value,
 });
 
+// The custom theme the app is wearing when `theme` is "custom" — a definition
+// (see theme/reader/customTheme), not a built record. It is always one of
+// `savedCustomThemes`, linked by `id`: setting it files it there too (see
+// below), and saving, renaming or deleting that saved theme updates it here,
+// so the applied copy can never drift from the saved one.
+//
+// Synced between devices like `theme` itself, so it arrives raw from another
+// device or an older build and is sanitised on the way in. What comes back
+// from storage is sanitised by the persist transform (customThemePersist.js).
+// A theme picture moving between this phone and the account, applied to one
+// theme: only a theme that still shows that same picture is touched, so a
+// photo picked while an upload or a download was under way is never undone.
+const withThemePicture = (entry, { type, payload }) => {
+  if (!entry) return entry;
+  const ownsFile = entry.backgroundImage === payload.backgroundImage && !entry.backgroundImageId;
+  switch (type) {
+    case actionTypes.THEME_IMAGE_UPLOADED:
+      return ownsFile ? { ...entry, backgroundImageId: payload.backgroundImageId } : entry;
+    case actionTypes.THEME_IMAGE_DOWNLOADED:
+      return entry.backgroundImageId === payload.backgroundImageId
+        ? { ...entry, backgroundImage: payload.backgroundImage }
+        : entry;
+    case actionTypes.THEME_IMAGE_REFUSED:
+      // Off this theme everywhere: shown here it would be a picture the
+      // user's other devices can never show.
+      return ownsFile
+        ? {
+            ...entry,
+            backgroundImage: null,
+            backgroundType: entry.backgroundType === "image" ? "solid" : entry.backgroundType,
+          }
+        : entry;
+    // The file for a preset arriving, replaced or withdrawn: every theme
+    // showing that preset follows it.
+    case actionTypes.SET_PRESET_FILE:
+      return entry.backgroundPresetId === payload.id && entry.backgroundImage !== payload.file
+        ? { ...entry, backgroundImage: payload.file }
+        : entry;
+    default:
+      return entry;
+  }
+};
+
+const sameId = (a, b) => Boolean(a?.id) && a.id === b?.id;
+
 const customThemeConfig = createReducer(null, {
-  [actionTypes.SET_CUSTOM_THEME]: (state, action) => action.value,
+  [actionTypes.SET_CUSTOM_THEME]: (state, action) => {
+    const applied = sanitizeCustomTheme(action.value);
+    return sameId(applied, state) ? pairThemeImage(applied, state) : applied;
+  },
+  [actionTypes.SAVE_CUSTOM_THEME]: (state, action) => {
+    const saved = sanitizeCustomTheme(action.value);
+    return sameId(saved, state) ? pairThemeImage(saved, state) : state;
+  },
+  [actionTypes.RENAME_CUSTOM_THEME]: (state, action) => {
+    if (!state?.id || state.id !== action.payload.id) return state;
+    const renamed = sanitizeCustomTheme({ ...state, name: action.payload.name });
+    return renamed?.name ? renamed : state;
+  },
+  // Deleting the applied theme takes it off: every applied theme is a saved
+  // one. deleteCustomTheme moves the app to its default theme alongside.
+  [actionTypes.DELETE_CUSTOM_THEME]: (state, action) =>
+    state?.id && state.id === action.value ? null : state,
+  // The account's copy of the applied theme is the applied theme; one the
+  // account deleted is taken off, as a delete on this device would.
+  [actionTypes.REPLACE_SAVED_CUSTOM_THEMES]: (state, action) => {
+    if (!state?.id) return state;
+    const copy = action.payload.themes.find((t) => t.id === state.id);
+    if (copy) return joinAccountTheme(sanitizeCustomTheme(copy), state);
+    return action.payload.removedIds.includes(state.id) ? null : state;
+  },
+  [actionTypes.THEME_IMAGE_UPLOADED]: withThemePicture,
+  [actionTypes.THEME_IMAGE_DOWNLOADED]: withThemePicture,
+  [actionTypes.THEME_IMAGE_REFUSED]: withThemePicture,
+  [actionTypes.SET_PRESET_FILE]: withThemePicture,
+});
+
+// A saved theme updated in place, or added at the end.
+const upsertTheme = (list, entry) =>
+  list.some((t) => t.id === entry.id)
+    ? list.map((t) => (t.id === entry.id ? entry : t))
+    : [...list, entry];
+
+// The themes the user saved in the Theme Builder, each a definition with an
+// `id` and a `name`. Synced per theme with the account — see
+// customThemes/syncModel and services/customThemes/useCustomThemesSync.
+//
+// Applying a named theme files it here as well. That is what keeps the one
+// rule — the applied theme is always a saved one — when the applied theme
+// arrives from another device, which syncs only the one it is wearing.
+const savedCustomThemes = createReducer([], {
+  [actionTypes.SAVE_CUSTOM_THEME]: (state, action) => {
+    const saved = sanitizeCustomTheme(action.value);
+    if (!saved?.id || !saved.name) return state;
+    return upsertTheme(
+      state,
+      pairThemeImage(
+        saved,
+        state.find((t) => sameId(t, saved))
+      )
+    );
+  },
+  [actionTypes.SET_CUSTOM_THEME]: (state, action) => {
+    const sanitized = sanitizeCustomTheme(action.value);
+    if (!sanitized?.id || !sanitized.name) return state;
+    const current = state.find((t) => sameId(t, sanitized));
+    const applied = pairThemeImage(sanitized, current);
+    return current && sameValue(current, applied) ? state : upsertTheme(state, applied);
+  },
+  [actionTypes.RENAME_CUSTOM_THEME]: (state, action) => {
+    const renamed = state.map((t) =>
+      t.id === action.payload.id ? sanitizeCustomTheme({ ...t, name: action.payload.name }) : t
+    );
+    return renamed.every((t) => t?.name) ? renamed : state;
+  },
+  [actionTypes.DELETE_CUSTOM_THEME]: (state, action) => state.filter((t) => t.id !== action.value),
+  [actionTypes.REPLACE_SAVED_CUSTOM_THEMES]: (state, action) =>
+    action.payload.themes
+      .map((t) => {
+        const saved = sanitizeCustomTheme(t);
+        return joinAccountTheme(
+          saved,
+          state.find((s) => sameId(s, saved))
+        );
+      })
+      .filter((t) => t?.id && t.name),
+  [actionTypes.THEME_IMAGE_UPLOADED]: (state, action) =>
+    state.map((t) => withThemePicture(t, action)),
+  [actionTypes.THEME_IMAGE_DOWNLOADED]: (state, action) =>
+    state.map((t) => withThemePicture(t, action)),
+  [actionTypes.THEME_IMAGE_REFUSED]: (state, action) =>
+    state.map((t) => withThemePicture(t, action)),
+  [actionTypes.SET_PRESET_FILE]: (state, action) => state.map((t) => withThemePicture(t, action)),
+});
+
+// The server's catalog of curated background pictures, as last fetched — see
+// theme/reader/themePresets and services/themePresets. Belongs to the phone,
+// not the person.
+const themePresets = createReducer(
+  { list: [], fetchedAt: 0 },
+  {
+    [actionTypes.SET_THEME_PRESETS]: (state, action) => ({
+      list: sanitizePresets(action.value?.list),
+      fetchedAt: Number(action.value?.fetchedAt) || 0,
+    }),
+  }
+);
+
+// The file this phone keeps for each preset in use, named after the version
+// it holds (null once withdrawn).
+const presetFiles = createReducer(
+  {},
+  {
+    [actionTypes.SET_PRESET_FILE]: (state, action) => {
+      const next = { ...state };
+      if (action.payload.file) next[action.payload.id] = action.payload.file;
+      else delete next[action.payload.id];
+      return next;
+    },
+  }
+);
+
+// The curated picture behind each of our themes — Light, Dark and the ones the
+// backend serves — keyed by theme id; the one change those themes allow. A
+// setting: synced, and kept on sign-out.
+const themeBackgrounds = createReducer(emptyThemeBackgrounds(), {
+  [actionTypes.SET_THEME_BACKGROUNDS]: (state, action) => sanitizeThemeBackgrounds(action.value),
 });
 
 // Theme ids whose suggested translation/transliteration defaults have already
@@ -212,6 +384,66 @@ const remindersSync = createReducer(emptyRemindersSync(), {
       settingsUpdatedAt: p.settingsUpdatedAt ?? state.settingsUpdatedAt,
       settingsBase: p.settingsBase ?? state.settingsBase,
       lastSyncedAt: p.lastSyncedAt ?? state.lastSyncedAt,
+    };
+  },
+});
+
+// The photo files on this phone the account refused (moderation, or not a
+// usable image), newest last. A refused photo is taken off its themes at once;
+// this list is what keeps it from being offered again — by the builder, which
+// may still hold it in an unsaved draft, or by the next sync. Names are never
+// reused, so a short list is enough.
+const REFUSED_IMAGES_KEPT = 20;
+const refusedThemeImages = createReducer([], {
+  [actionTypes.THEME_IMAGE_REFUSED]: (state, action) =>
+    [...state.filter((n) => n !== action.payload.backgroundImage), action.payload.backgroundImage]
+      .filter(Boolean)
+      .slice(-REFUSED_IMAGES_KEPT),
+});
+
+// Whether this device has shown the notice that a theme photo is saved to the
+// account and checked for safety — shown once, before the first photo is
+// picked, so no photo leaves the phone before the user has been told.
+const themePhotoNoticeSeen = createReducer(false, {
+  [actionTypes.SEE_THEME_PHOTO_NOTICE]: () => true,
+});
+
+// Per-theme sync clocks, tombstones and server bases — see
+// customThemes/syncModel. Persisted, and reset with the themes themselves on
+// a sign-out or an account switch (USER_DATA_SLICES).
+//
+// A store that has never held this slice is one upgraded from a build without
+// theme sync. Its saved themes were made on this phone and never sent, so
+// each is given the lowest possible clock: it goes up to the account the
+// phone is signed into, and never overwrites a copy the account already has.
+// After a sign-out the slice is stored (empty), so this cannot fire again and
+// carry one account's themes into the next.
+const customThemesSync = createReducer(emptyCustomThemesSync(), {
+  "persist/REHYDRATE": (state, action) => {
+    const stored = action.payload;
+    if (!stored || stored.customThemesSync !== undefined) return state;
+    const themes = Array.isArray(stored.savedCustomThemes) ? stored.savedCustomThemes : [];
+    if (!themes.length) return state;
+    const clocks = {};
+    themes.forEach((t) => {
+      if (t?.id) clocks[t.id] = 1;
+    });
+    return { ...state, clocks };
+  },
+  [actionTypes.MERGE_CUSTOM_THEMES_SYNC_META]: (state, action) => {
+    const p = action.payload || {};
+    if (p.replace) return { ...emptyCustomThemesSync(), ...p.replace };
+    const clocks = { ...state.clocks, ...(p.clocks || {}) };
+    const tombstones = { ...state.tombstones, ...(p.tombstones || {}) };
+    const base = { ...state.base, ...(p.base || {}) };
+    (p.removeTombstones || []).forEach((id) => delete tombstones[id]);
+    (p.removeClocks || []).forEach((id) => delete clocks[id]);
+    return {
+      clocks,
+      tombstones,
+      base,
+      lastSyncedAt: p.lastSyncedAt ?? state.lastSyncedAt,
+      rejected: p.rejected ?? state.rejected ?? [],
     };
   },
 });
@@ -914,6 +1146,7 @@ const appReducer = combineReducers({
   isTransliteration,
   theme,
   customThemeConfig,
+  savedCustomThemes,
   readerThemeSeeded,
   isAutoScroll,
   isAudio,
@@ -943,6 +1176,12 @@ const appReducer = combineReducers({
   reminderSound,
   remindersSync,
   settingsSync,
+  customThemesSync,
+  refusedThemeImages,
+  themePresets,
+  presetFiles,
+  themeBackgrounds,
+  themePhotoNoticeSeen,
   syncOutbox,
   autoScrollSpeed,
   autoScrollSpeedObj,
@@ -976,8 +1215,9 @@ const appReducer = combineReducers({
 // Slices holding data that belongs to a PERSON, not to this device.
 //
 // Deliberately NOT here: downloadRegistry (real audio files on disk — dropping
-// the registry orphans them) and every display preference (theme, font size,
-// language). Those describe how this phone is set up, not who is holding it.
+// the registry orphans them) and every display preference (a built-in theme,
+// font size, language). Those describe how this phone is set up, not who is
+// holding it.
 const USER_DATA_SLICES = [
   // A pothi is the clearest case of person-owned data there is: the folders a
   // user built, synced to THEIR account. Left out, they survived an account
@@ -992,10 +1232,17 @@ const USER_DATA_SLICES = [
   "isReminders",
   "reminderBanis",
   "reminderSound",
+  // The Theme Builder themes are the account's, photos and all: a sign-out
+  // takes them off the phone and the next sign-in brings back that account's
+  // own. The applied one goes with them (purgeLocalUserData first moves the
+  // app to its default theme).
+  "savedCustomThemes",
+  "customThemeConfig",
   // The clocks that go with the reminders, and every change of the outgoing
   // account still waiting to be sent — neither may reach the next account.
   "remindersSync",
   "settingsSync",
+  "customThemesSync",
   "syncOutbox",
 ];
 

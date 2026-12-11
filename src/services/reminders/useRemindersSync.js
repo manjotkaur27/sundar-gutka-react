@@ -12,10 +12,14 @@ import {
   applySyncResult,
   buildSyncPayload,
   diffReminders,
+  isEmptyAccount,
+  isFirstSyncWithAccount,
   parseReminders,
+  readOnlySyncPayload,
   sameSchedule,
   toWire,
 } from "@common/reminders/syncModel";
+import { isClearingAccountData } from "@common/sync/accountBoundary";
 import { logError, logMessage, logNetworkError, STRINGS, updateReminders } from "@common";
 import { getBaniList } from "@database";
 import { isTransientStatus } from "../khalisRequest";
@@ -56,9 +60,18 @@ const KIND_SETTINGS = "settings";
  * a watermark. The result is applied wholesale and the OS schedule rewritten
  * only if what it would fire actually changed.
  *
+ * The FIRST sync with an account on this device is different, as the
+ * dashboard's restore is: an account that already has reminders is taken as
+ * it stands, and an empty one takes this device's (adoptAccountCopy). After
+ * that, the later change wins per reminder.
+ *
  * Applying a server answer dispatches into the very slices this hook watches,
  * so the watcher is switched off for the duration — the account's own copy
- * must not be mistaken for the user editing.
+ * must not be mistaken for the user editing. The same goes for the wipe on
+ * sign-out, account deletion or a change of account (common/sync/
+ * accountBoundary): queued, it would delete every reminder the account has at
+ * the next sign-in. The bulk sync at that sign-in brings the account's copy
+ * back instead.
  */
 const useRemindersSync = () => {
   const store = useStore();
@@ -124,11 +137,37 @@ const useRemindersSync = () => {
     [store, dispatch]
   );
 
+  // ── First sync with the account on this device ────────────────────────
+  //
+  // As the dashboard's restore does it: an account that already has
+  // reminders — or a saved on/off, or reminders it deleted — is taken as it
+  // stands, and whatever this device changed before signing in is dropped.
+  // Merging instead lets the defaults a signed-out device filled in overwrite
+  // the times set on the account, and brings back reminders deleted on
+  // another phone. An account that has never had any takes this device's:
+  // answers null, and the bulk sync below sends them up.
+  const adoptAccountCopy = useCallback(async () => {
+    const res = await syncReminders(readOnlySyncPayload());
+    if (!res.ok) {
+      logMessage(`remindersSync: first read of the account failed (${res.error ?? res.status})`);
+      return false;
+    }
+    if (isEmptyAccount(res.data)) return null;
+    dispatch(clearSyncFeature(FEATURE));
+    dispatch(mergeReminderSyncMeta({ replace: {} }));
+    await applyResult(res.data);
+    return true;
+  }, [dispatch, applyResult]);
+
   // ── Bulk sync ─────────────────────────────────────────────────────────
   const reconcile = useCallback(async () => {
     if (!signedInRef.current) return false;
     if (reconcilingRef.current) return reconcilingRef.current;
     reconcilingRef.current = (async () => {
+      if (isFirstSyncWithAccount(store.getState().remindersSync)) {
+        const adopted = await adoptAccountCopy();
+        if (adopted !== null) return adopted;
+      }
       const state = store.getState();
       const body = buildSyncPayload({
         items: parseReminders(state.reminderBanis),
@@ -149,7 +188,7 @@ const useRemindersSync = () => {
       reconcilingRef.current = null;
     });
     return reconcilingRef.current;
-  }, [store, dispatch, applyResult]);
+  }, [store, dispatch, applyResult, adoptAccountCopy]);
 
   // ── One outbox op ─────────────────────────────────────────────────────
   const drain = useCallback(
@@ -160,6 +199,10 @@ const useRemindersSync = () => {
         if (res.status === 401 || isTransientStatus(res.status)) return OUTCOME_RETRY;
         return OUTCOME_FATAL;
       };
+      // Nothing goes up one op at a time before the first sync with this
+      // account has decided whose copy stands. Handing over to the bulk sync
+      // drops the queue and runs it (see adoptAccountCopy).
+      if (isFirstSyncWithAccount(store.getState().remindersSync)) return OUTCOME_CONFLICT;
       // The base clock is read NOW, not when the op was queued: an op sent
       // just before this one may have moved the server's clock, and a base
       // captured earlier would be refused as stale for a change that is
@@ -217,7 +260,9 @@ const useRemindersSync = () => {
       if (!listChanged && !settingsChanged) return;
       const before = previous;
       previous = next;
-      if (applyingRef.current) return;
+      // Neither the account's own copy arriving nor this device dropping an
+      // account's data on sign-out is the user editing.
+      if (applyingRef.current || isClearingAccountData()) return;
 
       const now = Date.now();
       if (listChanged) {

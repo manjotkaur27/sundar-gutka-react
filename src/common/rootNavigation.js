@@ -32,21 +32,36 @@ export const navigate = (name, params) => {
 // Only the latest is kept — the one the user tapped last is the one they want.
 let pendingNotificationRoute = null;
 
-const navigateWhenReady = (name, params) => {
+// Takes navigate's own arguments (name, params, options) and passes them on as
+// they came, so a held destination is taken exactly as it would have been.
+const navigateWhenReady = (...args) => {
   if (navigationRef.isReady()) {
-    navigationRef.navigate(name, params);
+    navigationRef.navigate(...args);
   } else {
-    pendingNotificationRoute = { name, params };
+    pendingNotificationRoute = args;
   }
 };
 
 /** Takes a notification's held destination. Called once the navigator is ready. */
 export const flushPendingNotificationRoute = () => {
   if (!pendingNotificationRoute || !navigationRef.isReady()) return;
-  const { name, params } = pendingNotificationRoute;
+  const args = pendingNotificationRoute;
   pendingNotificationRoute = null;
-  navigationRef.navigate(name, params);
+  navigationRef.navigate(...args);
 };
+
+// Opens a screen that exists only as a tab (Seva, Dashboard).
+//
+// The tabs live inside the root stack's "MainTabs" screen, and React
+// Navigation 7 does not search a nested navigator for a bare screen name. A
+// bare navigate("Seva") therefore worked only while the tabs were showing; with
+// the Reader or any other stack screen on top, no navigator had that route and
+// the tap did nothing. Naming the parent reaches the tab from anywhere.
+//
+// `pop` makes the stack go back to the existing MainTabs, closing whatever is
+// above it, as Back would. Without it the stack pushes a SECOND MainTabs on
+// top: a whole extra tab navigator, with the old screens still underneath.
+const openTab = (screen) => navigateWhenReady("MainTabs", { screen }, { pop: true });
 
 // Opens the bani a reminder or a campaign points at.
 const openBani = async ({ id, title }) => {
@@ -64,9 +79,10 @@ const openBani = async ({ id, title }) => {
   });
 };
 
-// This app's own store page — the destination of an "update available" push.
-// The store app first, the web listing in the in-app browser if there is none.
-const openOwnStoreListing = async () => {
+// This app's own store page — the destination of an "update available" push,
+// and of the iOS in-app update prompt (services/appUpdate). The store app
+// first, the web listing in the in-app browser if there is none.
+export const openOwnStoreListing = async () => {
   const urls = storeUrlsFor({
     androidPkg: constant.APP_ANDROID_PACKAGE,
     iosAppId: constant.APP_IOS_APP_ID,
@@ -96,13 +112,13 @@ export const navigateTo = async (incoming) => {
       await openBani(target);
       return;
     case ROUTE_SEVA:
-      navigateWhenReady(constant.SEVA);
+      openTab(constant.SEVA);
       return;
     case ROUTE_UPDATE:
       navigateWhenReady(constant.DATABASE_UPDATE);
       return;
     case ROUTE_DASHBOARD:
-      navigateWhenReady(constant.DASHBOARD);
+      openTab(constant.DASHBOARD);
       return;
     case ROUTE_SETTINGS:
       navigateWhenReady(constant.SETTINGS);

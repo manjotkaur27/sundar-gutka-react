@@ -3,10 +3,12 @@ import { AppState, Linking } from "react-native";
 import { useDispatch } from "react-redux";
 import { setAuthSession, clearAuthSession } from "../actions";
 import { trackSsoEvent } from "../firebase/analytics";
+import { logError } from "../firebase/crashlytics";
 import STRINGS from "../localization";
 import { applyAccountScope, switchAnalyticsAccount } from "../sso/accountScope";
 import { decodeJwtPayload, isTokenValid, toSessionUser } from "../sso/jwt";
 import { consumeLoginRedirect } from "../sso/khalisSso";
+import { onTokenRejected } from "../sso/sessionRejection";
 import { readToken, clearToken, ensureInstallScopedToken } from "../sso/tokenStore";
 import { showInfoToast } from "../toast";
 
@@ -20,13 +22,18 @@ const EXPIRY_TIMER_CEILING_MS = 24 * 60 * 60 * 1000;
  * Owns the Khalis SSO session for the whole app:
  *   - restores it from the Keychain on launch (no network — works offline),
  *   - catches the sundargutka://login redirect however it arrives,
- *   - drops the session when the token expires.
+ *   - drops the session when the token expires, or when the API refuses it.
  *
  * Mounted once from GlobalServices in app.js, inside Provider + PersistGate.
  */
 const useSsoSession = () => {
   const dispatch = useDispatch();
   const expiryTimer = useRef(null);
+  // The refused token a session was ended for. The other requests refused
+  // alongside it report the same token, some only after the session has
+  // ended (their Keychain read was already under way), and must not end it a
+  // second time.
+  const endedTokenRef = useRef(null);
 
   const clearExpiryTimer = useCallback(() => {
     if (expiryTimer.current) {
@@ -36,8 +43,8 @@ const useSsoSession = () => {
   }, []);
 
   /**
-   * Ends the session however it ended — an expiry, a token that will not decode,
-   * or a launch with nothing in the Keychain.
+   * Ends the session however it ended — an expiry, a token the API refused, a
+   * token that will not decode, or a launch with nothing in the Keychain.
    *
    * The DATABASE detaches here; the PREFERENCES deliberately do not.
    *
@@ -57,24 +64,27 @@ const useSsoSession = () => {
    * What is NOT done here, and why:
    *   purgeLocalUserData — resets the layout and cancels every reminder. An
    *     expiry is not a decision the user made, and losing your nitnem
-   *     reminders because a token lapsed is a real cost for no benefit.
+   *     reminders because a token lapsed is a real cost for no benefit. The
+   *     sync clocks and the outbox stay too, so whatever was waiting to be
+   *     sent goes up when the same account signs back in.
    *   writeLastAccount   — the device still belongs to that account. Clearing
    *     it would make a LATER sign-in by someone else look like a first
    *     sign-in, which skips the preference purge and hands them the previous
    *     user's layout and reminders.
    */
   const endSession = useCallback(
-    async ({ notify } = {}) => {
+    async ({ notify, reason = "expired" } = {}) => {
       clearExpiryTimer();
       await clearToken();
       // Before the session is announced, so no frame renders a signed-out
       // dashboard over the previous account's numbers.
       await switchAnalyticsAccount(null);
       dispatch(clearAuthSession());
-      // `notify` is exactly the expiry case — the silent way accounts are lost.
-      // A clear on launch with no session to begin with is not an expiry.
+      // `notify` is exactly the case of a session that ended under the user —
+      // expired, or refused by the API — the silent way accounts are lost. A
+      // clear on launch with no session to begin with is neither.
       if (notify) {
-        trackSsoEvent("session_expired");
+        trackSsoEvent("session_expired", { reason });
         showInfoToast(STRINGS.SESSION_EXPIRED);
       }
     },
@@ -162,10 +172,30 @@ const useSsoSession = () => {
       if (token && !isTokenValid(token)) await endSession({ notify: true });
     });
 
+    // The API refusing the token this session holds ends the session, as an
+    // expiry does. The token's own expiry is up to 7 days out, and until it
+    // came the app stayed signed in on screen while every sync was refused —
+    // after a password change on another device, say. A refusal of a token a
+    // newer sign-in has already replaced is old news and ends nothing.
+    const unsubscribeRejection = onTokenRejected(async (rejected) => {
+      if (rejected === endedTokenRef.current) return;
+      const token = await readToken();
+      if (!active || !token || token !== rejected || rejected === endedTokenRef.current) return;
+      endedTokenRef.current = rejected;
+      try {
+        await endSession({ notify: true, reason: "rejected" });
+      } catch (err) {
+        // Not ended after all: the next refusal of this token tries again.
+        endedTokenRef.current = null;
+        logError(new Error(`SSO session: ending a refused session failed: ${err?.message || err}`));
+      }
+    });
+
     return () => {
       active = false;
       linkSub.remove();
       appStateSub.remove();
+      unsubscribeRejection();
       clearExpiryTimer();
     };
   }, [beginSession, endSession, clearExpiryTimer]);

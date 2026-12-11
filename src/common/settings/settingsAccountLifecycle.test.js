@@ -77,6 +77,11 @@ describe("signing out leaves the phone set up as it was", () => {
     expect(next.syncOutbox).toEqual({ ops: {}, seq: 0 });
   });
 
+  // The applied custom theme is one of the account's Theme Builder themes, and
+  // those leave the phone with the account (purgeLocalUserData moves the app
+  // to its default theme first). It is the one synced key that does.
+  const ACCOUNT_OWNED_KEYS = ["customThemeConfig"];
+
   it("holds for every synced key, not just the ones spelled out above", () => {
     // A key added to SYNCED_SETTINGS later must not quietly start being wiped.
     const before = {};
@@ -86,9 +91,15 @@ describe("signing out leaves the phone set up as it was", () => {
 
     const next = afterSignOut({ ...before, settingsSync: emptySettingsSync() });
 
-    SYNCED_SETTING_KEYS.forEach((key) => {
+    SYNCED_SETTING_KEYS.filter((key) => !ACCOUNT_OWNED_KEYS.includes(key)).forEach((key) => {
       expect(next[key]).toBe(`value-for-${key}`);
     });
+  });
+
+  it("takes the applied custom theme off with the account's themes", () => {
+    const next = afterSignOut(stateWith({ customThemeConfig: { id: "custom_1", name: "Rose" } }));
+
+    expect(next.customThemeConfig).toBeNull();
   });
 });
 

@@ -25,6 +25,7 @@ const mockDispatch = jest.fn();
 jest.mock("react-redux", () => ({
   useDispatch: () => mockDispatch,
   useSelector: (fn) => fn({ auth: { status: "signedIn", user: { email: "a@b.c" }, busy: false } }),
+  useStore: () => ({ getState: () => ({}) }),
 }));
 
 jest.mock("../actions", () => ({

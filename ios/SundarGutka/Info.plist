@@ -81,6 +81,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Sundar Gutka uses a photo you choose as the background of your custom reading theme, and saves it to your account so your other devices can show it.</string>
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array>
 		<dict>

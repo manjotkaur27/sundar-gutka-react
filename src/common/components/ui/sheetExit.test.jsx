@@ -104,6 +104,35 @@ describe("closing on iOS", () => {
   });
 });
 
+// Android's Modal reports no dismissal, and a screen pushed while the sheet's
+// window was still closing came up undrawn (Edit in a theme's menu). So the
+// sheet says itself when it has gone there too.
+describe("closing on Android", () => {
+  const originalOS = Platform.OS;
+  afterEach(() => {
+    Platform.OS = originalOS;
+  });
+
+  it("reports itself gone once its slide has finished, and not before", () => {
+    Platform.OS = "android";
+    const onDismiss = jest.fn();
+    const sheetWith = (visible) => (
+      <Sheet visible={visible} onClose={() => {}} onDismiss={onDismiss} title="Theme">
+        <Text>Body</Text>
+      </Sheet>
+    );
+    render(sheetWith(true));
+    act(() => screen.UNSAFE_getByType(Modal).props.onShow());
+    act(() => jest.runAllTimers());
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    screen.rerender(sheetWith(false));
+    expect(onDismiss).not.toHaveBeenCalled();
+    act(() => jest.runAllTimers());
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+});
+
 // A sheet removed from the tree the moment it closes never gets to slide down:
 // its window simply disappears. That is what left Font Size, Bani Font,
 // Language and five other Settings choosers fading while Transliteration slid.

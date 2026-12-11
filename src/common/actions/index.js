@@ -1,3 +1,4 @@
+import { CUSTOM_THEME_ID } from "@theme/reader/customTheme";
 import { mergeThemeRegistry } from "@theme/reader/registry";
 import constant from "../constant";
 import { trackSettingEvent, trackBaniArtistDefault } from "../firebase/analytics";
@@ -54,9 +55,20 @@ export const setTheme = (value) => {
   return { type: actionTypes.SET_THEME, value };
 };
 
+// The custom theme to wear when `theme` is "custom" — a Theme Builder
+// definition, or null.
 export const setCustomTheme = (value) => ({
   type: actionTypes.SET_CUSTOM_THEME,
   value,
+});
+
+// Saves a Theme Builder theme, new or over the saved theme with its id. Saving
+// the applied theme updates what the app is wearing too (see the reducer).
+export const saveCustomTheme = (theme) => ({ type: actionTypes.SAVE_CUSTOM_THEME, value: theme });
+
+export const renameCustomTheme = (id, name) => ({
+  type: actionTypes.RENAME_CUSTOM_THEME,
+  payload: { id, name },
 });
 
 export const toggleAutoScroll = (value) => {
@@ -508,6 +520,13 @@ export const applyTheme = (value) => (dispatch, getState) => {
   const face = record?.typography?.preferredFontFace || own;
   if (face && state.baniFontFace !== face) dispatch(setBaniFontFace(face));
 
+  // A theme the user built carries the Font Size they chose while building it,
+  // and choosing the theme sets the app to it — on every selection, like the
+  // face. It is the user's own setting, chosen again, so leaving the theme
+  // keeps it. A theme saved before it carried a size leaves the size alone.
+  const size = value === CUSTOM_THEME_ID ? state.customThemeConfig?.fontSize : null;
+  if (size && state.fontSize !== size) dispatch(setFontSize(size));
+
   // Everything below is once per theme, for the life of the install.
   if (state.readerThemeSeeded?.[value]) return;
 
@@ -523,6 +542,24 @@ export const applyTheme = (value) => (dispatch, getState) => {
   // Marked even when `defaults` is empty, so the check above short-circuits on
   // every subsequent selection of this theme.
   dispatch({ type: actionTypes.MARK_READER_THEME_SEEDED, value });
+};
+
+// Deletes a saved custom theme. Every applied theme is a saved one, so deleting
+// the theme the app is wearing also takes the app back to its default theme —
+// following the device's light or dark setting — rather than leaving it on a
+// theme that no longer exists anywhere.
+export const deleteCustomTheme = (id) => (dispatch, getState) => {
+  const { theme, customThemeConfig: applied } = getState();
+  dispatch({ type: actionTypes.DELETE_CUSTOM_THEME, value: id });
+  if (theme === CUSTOM_THEME_ID && applied?.id === id) dispatch(applyTheme(constant.Default));
+};
+
+// Takes the app off the custom theme it is wearing, back to its default theme,
+// as deleting that theme does. For when an account's themes leave this phone
+// (sso/accountScope.purgeLocalUserData): the applied custom theme is one of
+// them. A built-in theme the app is wearing is the phone's own, and stays.
+export const leaveCustomTheme = () => (dispatch, getState) => {
+  if (getState().theme === CUSTOM_THEME_ID) dispatch(applyTheme(constant.Default));
 };
 
 // ── My Pothi ───────────────────────────────────────────────────────────────
@@ -601,6 +638,27 @@ export const clearSyncFeature = (feature) => ({
 export const mergeSettingsSyncMeta = (payload) => ({
   type: actionTypes.MERGE_SETTINGS_SYNC_META,
   payload,
+});
+
+// A curated picture behind one of our themes (Light, Dark or one the backend
+// serves) — a preset id, or `{ preset, layout }` with its crop — or none
+// (null): the one change those themes allow. Synced with the other settings.
+// The newest choice goes first, so it is the one kept if the setting is ever
+// at its cap (see sanitizeThemeBackgrounds).
+export const setThemeBackground = (themeId, choice) => (dispatch, getState) => {
+  const { [themeId]: previous, ...others } = getState().themeBackgrounds || {};
+  dispatch({
+    type: actionTypes.SET_THEME_BACKGROUNDS,
+    value: choice ? { [themeId]: choice, ...others } : others,
+  });
+};
+
+// Custom theme sync bookkeeping — see customThemes/syncModel.
+// patch: { clocks?, tombstones?, base?, removeTombstones?, removeClocks?,
+//          lastSyncedAt?, replace? }
+export const mergeCustomThemesSyncMeta = (patch) => ({
+  type: actionTypes.MERGE_CUSTOM_THEMES_SYNC_META,
+  payload: patch,
 });
 
 // patch: { clocks?, tombstones?, base?, removeTombstones?, removeClocks?,

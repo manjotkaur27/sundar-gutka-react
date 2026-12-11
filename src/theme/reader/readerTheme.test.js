@@ -244,6 +244,8 @@ describe("Follow app theme is byte-identical to today's Reader", () => {
           preferredFontFace: null,
           // The Reader's long-standing Larivaar Assist dimming, unchanged.
           larivaarAssistOpacity: 0.65,
+          // The Reader's own alignment: verses left, headings centred.
+          verseAlign: null,
         });
       });
 

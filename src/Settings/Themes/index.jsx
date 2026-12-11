@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Animated, Pressable, View, StyleSheet, useWindowDimensions } from "react-native";
 import { useDispatch, useSelector } from "react-redux";
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Icon } from "@rneui/themed";
-import { buildCustomReaderTheme } from "@theme/reader/customTheme";
+import { CUSTOM_THEME_ID } from "@theme/reader/customTheme";
+import { withChosenBackground } from "@theme/reader/themePresets";
 import useThemeRegistry from "@theme/reader/useThemeRegistry";
 import PropTypes from "prop-types";
-import { applyTheme, setCustomTheme } from "@common/actions";
+import { applyTheme, renameCustomTheme, setCustomTheme } from "@common/actions";
+import useAfterDismiss from "@common/hooks/useAfterDismiss";
 import useTokens from "@common/hooks/useTokens";
+import { PlusIcon } from "@common/icons";
 import {
   STRINGS,
   SafeArea,
@@ -18,14 +19,13 @@ import {
   trackThemeEvent,
   CustomText,
 } from "@common";
-import { ScreenHeader, Text } from "../../common/components/ui";
+import { Row, ScreenHeader, Sheet, Text } from "../../common/components/ui";
+import { usePresetPickerRefresh } from "../../services/themePresets/useThemePresets";
 import { useThemePickerRefresh } from "../../services/themes/useRemoteThemesSync";
-import {
-  ACTIVE_CUSTOM_THEME_ID_KEY,
-  CUSTOM_THEME_STORAGE_KEY,
-  SAVED_CUSTOM_THEMES_KEY,
-} from "../ThemeBuilder/constants";
-import { themeLabel, themeOptions } from "./options";
+import DecorativeIcon from "../ThemeBuilder/components/DecorativeIcon";
+import SaveThemeModal, { SAVE_MODES } from "../ThemeBuilder/components/SaveThemeModal";
+import useConfirmDeleteTheme from "../ThemeBuilder/useConfirmDeleteTheme";
+import { customThemeOptions, SYSTEM, themeLabel, themeOptions } from "./options";
 import SystemThemePreview from "./SystemThemePreview";
 import ThemeTile from "./ThemeTile";
 
@@ -52,47 +52,32 @@ const styles = StyleSheet.create({
 const Themes = ({ navigation }) => {
   const dispatch = useDispatch();
   const { c, space, layout, radii } = useTokens();
-  const selected = useSelector((state) => state.theme);
+  const stored = useSelector((state) => state.theme);
   const customThemeConfig = useSelector((state) => state.customThemeConfig);
+  const savedCustomThemes = useSelector((state) => state.savedCustomThemes);
   const language = useSelector((state) => state.language);
   // Bundled themes plus whatever the backend has added, corrected or withdrawn.
   const registry = useThemeRegistry();
   // Opening the picker is the one place a stale catalogue is visible, so it
   // asks for a fresh one — TTL-gated, and a no-op offline.
   useThemePickerRefresh();
-  const options = useMemo(() => themeOptions(registry), [registry]);
-
-  const [savedCustomThemes, setSavedCustomThemes] = useState([]);
-  const [activeCustomId, setActiveCustomId] = useState(null);
-
-  const loadCustomThemes = useCallback(() => {
-    Promise.all([
-      AsyncStorage.getItem(SAVED_CUSTOM_THEMES_KEY),
-      AsyncStorage.getItem(ACTIVE_CUSTOM_THEME_ID_KEY),
-    ])
-      .then(([rawSaved, rawActiveId]) => {
-        if (rawSaved) {
-          try {
-            const parsed = JSON.parse(rawSaved);
-            if (Array.isArray(parsed)) {
-              setSavedCustomThemes(parsed);
-            }
-          } catch {
-            // ignore malformed storage
-          }
-        }
-        setActiveCustomId(rawActiveId || null);
-      })
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    loadCustomThemes();
-    if (typeof navigation?.addListener === "function") {
-      return navigation.addListener("focus", loadCustomThemes);
-    }
-    return undefined;
-  }, [loadCustomThemes, navigation]);
+  usePresetPickerRefresh();
+  const presets = useSelector((state) => state.themePresets?.list) || [];
+  const presetFiles = useSelector((state) => state.presetFiles);
+  const backgrounds = useSelector((state) => state.themeBackgrounds);
+  // Every tile previews with the picture chosen behind it, as the Reader will
+  // draw it.
+  const options = useMemo(
+    () =>
+      themeOptions(registry).map((option) => ({
+        ...option,
+        record: withChosenBackground(option.record, { backgrounds, presets, files: presetFiles }),
+      })),
+    [registry, backgrounds, presets, presetFiles]
+  );
+  // "custom" with no definition behind it renders as System (see
+  // ThemeProvider), so that is the tile shown as chosen.
+  const selected = stored === CUSTOM_THEME_ID && !registry.byId[CUSTOM_THEME_ID] ? SYSTEM : stored;
 
   const { width } = useWindowDimensions();
   const columns = width >= WIDE_BREAKPOINT ? 3 : 2;
@@ -132,61 +117,64 @@ const Themes = ({ navigation }) => {
     [dispatch, selected, registry]
   );
 
-  const applyCustomThemeItem = useCallback(
-    (item) => {
+  const applyCustomTheme = useCallback(
+    (definition) => {
       trackThemeEvent("selected", {
-        theme_id: "custom",
+        theme_id: CUSTOM_THEME_ID,
         previous: selected,
         source: "custom",
       });
-      setActiveCustomId(item.id || null);
-      dispatch(setCustomTheme(item));
-      dispatch(applyTheme("custom"));
-      AsyncStorage.setItem(CUSTOM_THEME_STORAGE_KEY, JSON.stringify(item)).catch(() => {});
-      if (item.id) {
-        AsyncStorage.setItem(ACTIVE_CUSTOM_THEME_ID_KEY, item.id).catch(() => {});
-      } else {
-        AsyncStorage.removeItem(ACTIVE_CUSTOM_THEME_ID_KEY).catch(() => {});
-      }
+      dispatch(setCustomTheme(definition));
+      dispatch(applyTheme(CUSTOM_THEME_ID));
     },
     [dispatch, selected]
   );
 
-  const customThemeTiles = useMemo(() => {
-    const items = [...savedCustomThemes];
-    const activeId = customThemeConfig?.id || activeCustomId;
-    const hasUnsavedActive =
-      selected === "custom" &&
-      customThemeConfig &&
-      (!activeId || !items.some((t) => t.id === activeId));
-    if (hasUnsavedActive) {
-      items.push({
-        ...customThemeConfig,
-        id: customThemeConfig.id || "__active_custom__",
-        name: customThemeConfig.name || STRINGS.reader_theme_custom || "Custom",
-      });
-    }
-    return items
-      .map((item) => {
-        const record = buildCustomReaderTheme(item);
-        if (!record) return null;
-        const isCurrent =
-          selected === "custom" &&
-          (item.id === "__active_custom__"
-            ? !activeId || !savedCustomThemes.some((t) => t.id === activeId)
-            : item.id === activeId);
-        return {
-          key: item.id,
-          item,
-          record,
-          label: item.name || STRINGS.reader_theme_custom || "Custom",
-          isSelected: isCurrent,
-        };
-      })
-      .filter(Boolean);
-  }, [savedCustomThemes, customThemeConfig, activeCustomId, selected]);
+  const customTiles = useMemo(
+    () => customThemeOptions({ saved: savedCustomThemes, applied: customThemeConfig, selected }),
+    [savedCustomThemes, customThemeConfig, selected]
+  );
 
   const labelFor = (option) => themeLabel(option, language, STRINGS);
+
+  // Each theme's menu: Edit for every theme, Rename and Delete for the user's
+  // own. Ours cannot be renamed or deleted, so those rows are left out rather
+  // than greyed — a greyed row invites a tap and then explains nothing.
+  // `menuFor` outlives `menuOpen` so the sheet keeps its title while it slides
+  // away.
+  const [menuFor, setMenuFor] = useState(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [renaming, setRenaming] = useState(null);
+  const { after, onDismiss } = useAfterDismiss();
+  const confirmDelete = useConfirmDeleteTheme();
+  const openMenu = (entry) => {
+    setMenuFor(entry);
+    setMenuOpen(true);
+  };
+  const menuActions = (entry) => {
+    if (!entry) return [];
+    const edit = {
+      key: "edit",
+      label: STRINGS.EDIT,
+      // A saved theme opens on its review, one of ours on its picture.
+      run: () =>
+        navigation.navigate(
+          "ThemeBuilder",
+          entry.saved ? { edit: entry.saved.id } : { builtIn: entry.builtInId }
+        ),
+    };
+    if (!entry.saved) return [edit];
+    return [
+      edit,
+      { key: "rename", label: STRINGS.rename, run: () => setRenaming(entry.saved) },
+      {
+        key: "delete",
+        label: STRINGS.delete,
+        destructive: true,
+        run: () => confirmDelete(entry.saved),
+      },
+    ];
+  };
 
   return (
     <SafeArea backgroundColor={c.backgroundAlt} edges={["bottom", "left", "right"]}>
@@ -197,6 +185,26 @@ const Themes = ({ navigation }) => {
         backAccessibilityLabel={STRINGS.GO_BACK}
         surface="backgroundAlt"
         showBorder={false}
+        actions={
+          // The way into the Theme Builder: making a theme, and managing the
+          // saved ones and the pictures behind ours.
+          <Pressable
+            onPress={() => navigation.navigate("ThemeBuilder")}
+            accessibilityRole="button"
+            accessibilityLabel={STRINGS.theme_builder}
+            hitSlop={layout.hitSlop}
+            testID="open-theme-builder"
+            style={({ pressed }) => ({
+              width: layout.header.actionSize,
+              height: layout.header.actionSize,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: pressed ? 0.6 : 1,
+            })}
+          >
+            <PlusIcon size={layout.header.iconSize} color={c.headerFg} />
+          </Pressable>
+        }
       />
       <GradientDivider />
 
@@ -223,34 +231,46 @@ const Themes = ({ navigation }) => {
               in total, so virtualisation buys nothing and a FlatList nested in a
               ScrollView would only add scroll conflicts. */}
           <View style={styles.grid} accessibilityRole="radiogroup">
-            {options.map((option) => (
-              <View key={option.value} style={{ width: `${100 / columns}%`, padding: space.xs }}>
-                <ThemeTile
-                  theme={option.record ?? undefined}
-                  label={labelFor(option)}
-                  selected={selected === option.value}
-                  onPress={() => apply(option.value)}
-                  previewNode={option.record ? undefined : <SystemThemePreview />}
-                />
-              </View>
-            ))}
+            {options.map((option) => {
+              const label = labelFor(option);
+              return (
+                <View key={option.value} style={{ width: `${100 / columns}%`, padding: space.xs }}>
+                  <ThemeTile
+                    theme={option.record ?? undefined}
+                    label={label}
+                    selected={selected === option.value}
+                    onPress={() => apply(option.value)}
+                    previewNode={option.record ? undefined : <SystemThemePreview />}
+                    // System follows the phone and has nothing to edit.
+                    onMore={
+                      option.record
+                        ? () => openMenu({ name: label, builtInId: option.record.id })
+                        : undefined
+                    }
+                    moreLabel={STRINGS.theme_actions_named.replace("{name}", label)}
+                  />
+                </View>
+              );
+            })}
 
-            {customThemeTiles.map(({ key, item, record, label, isSelected }) => (
-              <View key={key} style={{ width: `${100 / columns}%`, padding: space.xs }}>
+            {customTiles.map((tile) => (
+              <View key={tile.key} style={{ width: `${100 / columns}%`, padding: space.xs }}>
                 <ThemeTile
-                  theme={record}
-                  label={label}
-                  selected={isSelected}
-                  onPress={() => applyCustomThemeItem(item)}
+                  theme={tile.record}
+                  label={tile.label}
+                  selected={tile.selected}
+                  onPress={() => applyCustomTheme(tile.definition)}
+                  onMore={() => openMenu({ name: tile.label, saved: tile.definition })}
+                  moreLabel={STRINGS.theme_actions_named.replace("{name}", tile.label)}
                 />
               </View>
             ))}
 
             <View style={{ width: `${100 / columns}%`, padding: space.xs }}>
               <Pressable
-                onPress={() => navigation.navigate("ThemeBuilder")}
+                onPress={() => navigation.navigate("ThemeBuilder", { start: "new" })}
                 accessibilityRole="button"
-                accessibilityLabel={STRINGS.create_theme || "Create Theme"}
+                accessibilityLabel={STRINGS.create_theme}
               >
                 <View
                   style={[
@@ -262,10 +282,10 @@ const Themes = ({ navigation }) => {
                     },
                   ]}
                 >
-                  <Icon name="add" type="material" size={32} color={c.accent} />
+                  <DecorativeIcon name="add" size={32} color={c.accent} />
                 </View>
                 <CustomText style={[styles.label, { color: c.textPrimary }]}>
-                  {STRINGS.create_theme || "Create Theme"}
+                  {STRINGS.create_theme}
                 </CustomText>
               </Pressable>
             </View>
@@ -273,16 +293,47 @@ const Themes = ({ navigation }) => {
         </Animated.ScrollView>
         {Indicator}
       </View>
+
+      {/* Mounted from the first time a menu is opened: most visits open none,
+          and the sheet's gesture machinery is not free on a slow phone. */}
+      {menuFor ? (
+        <Sheet
+          visible={menuOpen}
+          onClose={() => setMenuOpen(false)}
+          onDismiss={onDismiss}
+          title={menuFor.name}
+          variant="flush"
+        >
+          {menuActions(menuFor).map((action) => (
+            <Row
+              key={action.key}
+              title={action.label}
+              titleStyle={action.destructive ? { color: c.error } : undefined}
+              onPress={() => {
+                setMenuOpen(false);
+                after(action.run);
+              }}
+              accessibilityRole="button"
+              testID={`theme-menu-${action.key}`}
+              showDivider
+            />
+          ))}
+        </Sheet>
+      ) : null}
+
+      <SaveThemeModal
+        visible={renaming !== null}
+        mode={SAVE_MODES.rename}
+        initialName={renaming?.name}
+        onSave={(name) => dispatch(renameCustomTheme(renaming.id, name))}
+        onClose={() => setRenaming(null)}
+      />
     </SafeArea>
   );
 };
 
 Themes.propTypes = {
-  navigation: PropTypes.shape({
-    goBack: PropTypes.func,
-    navigate: PropTypes.func,
-    addListener: PropTypes.func,
-  }).isRequired,
+  navigation: PropTypes.shape({ goBack: PropTypes.func, navigate: PropTypes.func }).isRequired,
 };
 
 export default Themes;

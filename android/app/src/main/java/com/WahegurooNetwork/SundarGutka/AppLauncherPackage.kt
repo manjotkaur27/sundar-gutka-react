@@ -13,6 +13,7 @@ class AppLauncherPackage : ReactPackage {
           WebViewAvailabilityModule(reactContext),
           ExitReasonsModule(reactContext),
           DeviceFormModule(reactContext),
+          InAppUpdateModule(reactContext),
       )
 
   override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo } from "react";
 import { Platform, View, useWindowDimensions } from "react-native";
 import { WebView } from "react-native-webview";
 import { useSelector } from "react-redux";
-import { useReaderTheme } from "@theme/reader";
+import { useReaderTheme, useWebViewReaderTheme } from "@theme/reader";
 import PropTypes from "prop-types";
 import WebViewUnavailable from "@common/components/WebViewUnavailable";
 import useTokens from "@common/hooks/useTokens";
@@ -27,10 +27,11 @@ import useFetchPothi from "./hooks/useFetchPothi";
 const PothiReaderScreen = ({ navigation, route }) => {
   const { c } = useTokens();
   const { theme: readerTheme } = useReaderTheme();
+  // The same theme with a custom background image inline, for the WebView.
+  const pageTheme = useWebViewReaderTheme(readerTheme);
   const { title, baniIds } = route.params?.params ?? {};
 
-  const globalFontSize = useSelector((state) => state.fontSize);
-  const fontSize = readerTheme?.customFontSize || globalFontSize;
+  const fontSize = useSelector((state) => state.fontSize);
   const baniFontFace = useSelector((state) => state.baniFontFace);
   const isTransliteration = useSelector((state) => state.isTransliteration);
   const isEnglishTranslation = useSelector((state) => state.isEnglishTranslation);
@@ -60,7 +61,7 @@ const PothiReaderScreen = ({ navigation, route }) => {
         isEnglishTranslation,
         isPunjabiTranslation,
         isSpanishTranslation,
-        readerTheme,
+        pageTheme,
         isLarivaar,
         // No page top margin of its own: undefined keeps the template's default.
         undefined,
@@ -76,7 +77,7 @@ const PothiReaderScreen = ({ navigation, route }) => {
       isEnglishTranslation,
       isPunjabiTranslation,
       isSpanishTranslation,
-      readerTheme,
+      pageTheme,
       isLarivaar,
       fontScale,
     ]

@@ -227,6 +227,8 @@ const createAppBase = (c, mode) => ({
     // Larivaar Assist dims every second word so word boundaries are readable in
     // an unbroken line. 0.65 is the value the Reader has always used.
     larivaarAssistOpacity: 0.65,
+    // null = the Reader's own: verses on the left, headings centred.
+    verseAlign: null,
   },
 
   // width: 0 = no frame drawn, which is what the Reader does today. The null

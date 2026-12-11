@@ -12,7 +12,7 @@ jest.mock("@common/localization", () => ({
         pa: "ਸਮਾਂ ਹੈ",
         fr: "Il est temps de",
         it: "È l'ora di",
-        es: "Es ora de",
+        es: "Es hora de",
       }[lang]),
   },
 }));
@@ -76,6 +76,12 @@ describe("reminderTitle", () => {
     expect(reminderTitle(renamed, true)).toBe("Morning paath");
   });
 
+  it("rebuilds a title saved under the old misspelt Spanish prefix", () => {
+    const stored = { ...JAPJI, title: "Es ora de japujee saahib" };
+
+    expect(reminderTitle(stored, false, "Es hora de")).toBe("Es hora de ਜਪੁਜੀ ਸਾਹਿਬ");
+  });
+
   it("takes the prefix it is given, so each language keeps its own", () => {
     expect(reminderTitle({ ...JAPJI, title: "ਸਮਾਂ ਹੈ x" }, false, "ਸਮਾਂ ਹੈ")).toBe(
       "ਸਮਾਂ ਹੈ ਜਪੁਜੀ ਸਾਹਿਬ"
@@ -91,7 +97,7 @@ describe("isCustomTitle", () => {
   it("reads a stock title in any of the six languages as untouched", () => {
     // Prefix only, so switching language or transliteration cannot make an
     // untouched title look renamed.
-    ["Time for", "समां है", "ਸਮਾਂ ਹੈ", "Il est temps de", "È l'ora di", "Es ora de"].forEach(
+    ["Time for", "समां है", "ਸਮਾਂ ਹੈ", "Il est temps de", "È l'ora di", "Es hora de"].forEach(
       (prefix) => {
         expect(isCustomTitle({ title: `${prefix} japji` })).toBe(false);
       }

@@ -11,7 +11,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { useDispatch, useSelector } from "react-redux";
 import { bottomNavInset } from "@theme/components";
-import { useReaderTheme } from "@theme/reader";
+import { useReaderTheme, useWebViewReaderTheme } from "@theme/reader";
 import PropTypes from "prop-types";
 import { Spinner } from "@common/components/ui";
 import WebViewUnavailable from "@common/components/WebViewUnavailable";
@@ -107,6 +107,8 @@ const Reader = ({ navigation, route }) => {
   // is the one value that feeds SafeArea, the status bar and the WebView, which
   // is why threading the theme through here reaches all three.
   const { theme: readerTheme } = useReaderTheme();
+  // The same theme with a custom background image inline, for the WebView.
+  const pageTheme = useWebViewReaderTheme(readerTheme);
   const isReaderDark = readerTheme.base === "dark";
   const readerBgColor = readerTheme.background.color;
   const bookmarkPosition = useSelector((state) => state.bookmarkPosition);
@@ -115,8 +117,7 @@ const Reader = ({ navigation, route }) => {
   const isAudioFeatureEnabled = useSelector((state) => state.isAudioFeatureEnabled);
   const isAudioFeatureOn = isAudioFeatureEnabled ?? true;
   const isTransliteration = useSelector((state) => state.isTransliteration);
-  const globalFontSize = useSelector((state) => state.fontSize);
-  const fontSize = readerTheme?.customFontSize || globalFontSize;
+  const fontSize = useSelector((state) => state.fontSize);
   const baniFontFace = useSelector((state) => state.baniFontFace);
   const isLarivaar = useSelector((state) => state.isLarivaar);
   const isLarivaarAssist = useSelector((state) => state.isLarivaarAssist);
@@ -543,7 +544,7 @@ const Reader = ({ navigation, route }) => {
         isEnglishTranslation,
         isPunjabiTranslation,
         isSpanishTranslation,
-        readerTheme,
+        pageTheme,
         isLarivaar,
         pageTopMarginRef.current,
         fontScale
@@ -561,7 +562,7 @@ const Reader = ({ navigation, route }) => {
     isEnglishTranslation,
     isPunjabiTranslation,
     isSpanishTranslation,
-    readerTheme,
+    pageTheme,
     isLarivaar,
     fontScale,
   ]);

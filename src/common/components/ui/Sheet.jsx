@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Animated, Platform, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import Reanimated from "react-native-reanimated";
@@ -78,6 +78,13 @@ const SheetContent = ({
     setPresented(false);
     if (onDismiss) onDismiss();
   };
+  // Android's Modal has no `onDismiss`, so it is called here once the closing
+  // slide has finished and the Modal has gone — the same moment iOS reports.
+  const wasMounted = useRef(motion.mounted);
+  useEffect(() => {
+    if (Platform.OS !== "ios" && wasMounted.current && !motion.mounted && onDismiss) onDismiss();
+    wasMounted.current = motion.mounted;
+  }, [motion.mounted, onDismiss]);
   // A Modal's window ignores the Activity's `adjustResize` on Android, so the
   // sheet has to get itself out of the keyboard's way. See the hook.
   const keyboardHeight = useKeyboardHeight();
@@ -394,11 +401,13 @@ const sheetPropTypes = {
   visible: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   /**
-   * Fires once the sheet's window is actually GONE — iOS only, see Overlay.
+   * Fires once the sheet's window is actually GONE: on iOS when the Modal
+   * reports it (see Overlay), on Android once the closing slide has finished.
    * Hang anything that must not race the closing sheet here: on iOS a Modal is
    * presented by a controller that can only present one thing at a time, so a
    * row that closes this sheet and opens another in the same breath opens
-   * nothing at all.
+   * nothing at all; on Android a screen pushed while the sheet's window is
+   * still closing can be left undrawn.
    */
   onDismiss: PropTypes.func,
   title: PropTypes.string,

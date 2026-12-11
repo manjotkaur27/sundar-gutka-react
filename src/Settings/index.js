@@ -35,7 +35,6 @@ import RemindersComponent from "./components/reminders/reminders";
 import RevisitTutorial from "./components/revisitTutorial";
 import HideStatusBar from "./components/statusBar";
 import ThemeComponent from "./components/theme";
-import ThemeBuilderRow from "./components/themeBuilderRow";
 import TranslationComponent from "./components/translation";
 import TransliterationComponent from "./components/transliteration";
 import VishraamComponent from "./components/vishraam";
@@ -109,7 +108,6 @@ const Settings = ({ navigation, route = undefined }) => {
             <TransliterationComponent />
             <TranslationComponent />
             <ThemeComponent navigate={navigate} />
-            <ThemeBuilderRow navigate={navigate} />
             <HideStatusBar />
             <AutoScroll />
             <KeepAwake />

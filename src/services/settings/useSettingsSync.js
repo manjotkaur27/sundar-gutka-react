@@ -9,6 +9,7 @@ import {
   snapshotSettings,
   SYNCED_SETTINGS,
 } from "@common/settings/syncModel";
+import { isClearingAccountData } from "@common/sync/accountBoundary";
 import { logMessage } from "@common";
 import { isTransientStatus } from "../khalisRequest";
 import { putSetting, syncSettings } from "../settingsApi";
@@ -77,6 +78,7 @@ const useSettingsSync = () => {
       const applied = applySyncResult(result, {
         snapshot: snapshotSettings(state),
         meta: state.settingsSync,
+        state,
       });
       applyingRef.current = true;
       try {
@@ -127,7 +129,7 @@ const useSettingsSync = () => {
       // should go up, and the base is read NOW because an op sent just before
       // this one may have moved the server clock for another key.
       const state = store.getState();
-      const value = state[op.key];
+      const value = snapshotSettings(state)[op.key];
       if (value === undefined) return OUTCOME_DONE;
       const res = await putSetting(op.key, {
         value,
@@ -176,8 +178,10 @@ const useSettingsSync = () => {
       const changed = diffSettings(previous, next);
       if (!changed.length) return;
       previous = next;
-      // The account's own copy arriving is not the user editing.
-      if (applyingRef.current) return;
+      // The account's own copy arriving is not the user editing, and nor is
+      // an account's data leaving the phone (sync/accountBoundary) — the app
+      // moving off that account's custom theme, say.
+      if (applyingRef.current || isClearingAccountData()) return;
       changed.forEach((key) => pendingRef.current.add(key));
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(flush, ENQUEUE_DEBOUNCE_MS);

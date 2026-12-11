@@ -1,205 +1,77 @@
 import React from "react";
-import { Image, StyleSheet, View, Text as RNText } from "react-native";
-import LinearGradient from "react-native-linear-gradient";
-import { previewContrast } from "@theme/palette";
+import { View } from "react-native";
+import { readerThemeShape } from "@theme/reader";
 import PropTypes from "prop-types";
 import useTokens from "@common/hooks/useTokens";
 import { STRINGS } from "@common";
 import { Text } from "../../../common/components/ui";
-import { FONT_SIZE_MAP } from "../constants";
+import ThemeSample from "./ThemeSample";
 
-const styles = StyleSheet.create({
-  cardContainer: {
-    marginHorizontal: 16,
-    marginTop: 16,
-    borderRadius: 20,
-    borderWidth: 1,
-    overflow: "hidden",
-    elevation: 3,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.12,
-    shadowRadius: 6,
-  },
-  content: {
-    padding: 20,
-    alignItems: "center",
-  },
-  badge: {
-    marginBottom: 8,
-    letterSpacing: 0.8,
-  },
-  gurbaniText: {
-    textAlign: "center",
-    marginBottom: 10,
-  },
-  transliterationText: {
-    textAlign: "center",
-    marginBottom: 6,
-  },
-  translationText: {
-    textAlign: "center",
-  },
-});
-
-const SAMPLE_TRANSLITERATION = "sat naam kartaa purakh nirbho nirvair";
-const SAMPLE_TRANSLATION =
-  "One Universal Creator God, The Name Is Truth, Creative Being Personified, No Fear, No Hatred";
-
-const LivePreviewCard = ({
-  fontFamily,
-  fontSizeKey,
-  backgroundType,
-  backgroundColor,
-  gradientStops,
-  gradientStart = { x: 0, y: 0 },
-  gradientEnd = { x: 0, y: 1 },
-  gradientDirection = undefined,
-  backgroundImage = null,
-  backgroundImageOpacity = 0.25,
-  isLightBg,
-  translationColor = undefined,
-  transliterationColor = undefined,
-  vishraamLongColor = undefined,
-  vishraamShortColor = undefined,
-}) => {
-  const { c } = useTokens();
-
-  const gurbaniFontSize = FONT_SIZE_MAP[fontSizeKey] || 22;
-  const metaFontSize = Math.round(gurbaniFontSize * 0.65);
-
-  const previewTextColor = isLightBg ? previewContrast.lightText : previewContrast.darkText;
-  const previewMutedColor = isLightBg ? previewContrast.lightMuted : previewContrast.darkMuted;
-
-  const startCoord = gradientDirection?.start || gradientStart || { x: 0, y: 0 };
-  const endCoord = gradientDirection?.end || gradientEnd || { x: 0, y: 1 };
-
-  const content = (
-    <>
-      <Text variant="caption" style={[styles.badge, { color: previewMutedColor }]}>
-        {STRINGS.live_preview || "LIVE PREVIEW"}
-      </Text>
-      <RNText
-        style={[
-          styles.gurbaniText,
-          {
-            fontFamily,
-            fontSize: gurbaniFontSize,
-            color: previewTextColor,
-            lineHeight: Math.round(gurbaniFontSize * 1.4),
-          },
-        ]}
-      >
-        {"ਸਤਿ "}
-        <RNText style={{ color: vishraamLongColor || previewTextColor }}>ਨਾਮੁ</RNText>
-        {" ਕਰਤਾ "}
-        <RNText style={{ color: vishraamShortColor || previewTextColor }}>ਪੁਰਖੁ</RNText>
-      </RNText>
-      <RNText
-        style={[
-          styles.transliterationText,
-          {
-            fontSize: metaFontSize,
-            color: transliterationColor || previewMutedColor,
-            lineHeight: Math.round(metaFontSize * 1.3),
-          },
-        ]}
-      >
-        {SAMPLE_TRANSLITERATION}
-      </RNText>
-      <RNText
-        style={[
-          styles.translationText,
-          {
-            fontSize: metaFontSize,
-            color: translationColor || previewMutedColor,
-            lineHeight: Math.round(metaFontSize * 1.3),
-          },
-        ]}
-      >
-        {SAMPLE_TRANSLATION}
-      </RNText>
-    </>
-  );
-
-  if (backgroundType === "gradient" && gradientStops && gradientStops.length >= 2) {
-    return (
-      <View style={[styles.cardContainer, { borderColor: c.border, shadowColor: c.shadow }]}>
-        <LinearGradient
-          colors={gradientStops}
-          start={startCoord}
-          end={endCoord}
-          style={styles.content}
-        >
-          {content}
-        </LinearGradient>
-      </View>
-    );
-  }
-
-  if (backgroundType === "image" && backgroundImage) {
-    return (
-      <View
-        style={[
-          styles.cardContainer,
-          {
-            backgroundColor: backgroundColor || c.surface,
-            borderColor: c.border,
-            shadowColor: c.shadow,
-          },
-        ]}
-      >
-        <Image
-          source={{ uri: backgroundImage }}
-          style={StyleSheet.absoluteFillObject}
-          opacity={typeof backgroundImageOpacity === "number" ? backgroundImageOpacity : 0.25}
-          resizeMode="cover"
-        />
-        <View style={styles.content}>{content}</View>
-      </View>
-    );
-  }
+// The preview card at the top of each builder screen, redrawn as each choice
+// changes. Its heading is drawn in the theme's accent, as headings are across
+// the app. `focus` outlines the part a step is choosing (see ThemeSample);
+// choosing the accent adds a sample button, the other thing it colours.
+// With `fontSize` the lines are drawn at the Reader's size for that setting;
+// without it they stay at a fixed size that leaves room for the step below.
+const LivePreviewCard = ({ theme, focus = null, fontSize = undefined }) => {
+  const { c, space, layout, radii, elevation } = useTokens();
 
   return (
-    <View
+    <ThemeSample
+      theme={theme}
+      focus={focus}
+      fontSize={fontSize}
+      compact={!fontSize}
       style={[
-        styles.cardContainer,
         {
-          backgroundColor: backgroundColor || c.surface,
+          marginHorizontal: layout.screenGutter,
+          marginTop: space.lg,
+          padding: space.lg,
+          gap: space.sm,
+          borderRadius: radii.lg,
+          borderWidth: layout.borderWidth.hairline,
           borderColor: c.border,
-          shadowColor: c.shadow,
+          overflow: "hidden",
         },
+        elevation.card,
       ]}
     >
-      <View style={styles.content}>{content}</View>
-    </View>
+      <View style={{ alignItems: "center", gap: space.sm }}>
+        <Text
+          variant="caption"
+          align="center"
+          accessibilityRole="header"
+          style={{ color: theme.app.accent }}
+        >
+          {STRINGS.live_preview}
+        </Text>
+        {focus === "accent" ? (
+          <View
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={{
+              paddingHorizontal: space.lg,
+              paddingVertical: space.sm,
+              borderRadius: radii.md,
+              backgroundColor: theme.app.accent,
+            }}
+          >
+            <Text variant="label" align="center" style={{ color: theme.background.color }}>
+              {STRINGS.NEXT}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+    </ThemeSample>
   );
 };
 
 LivePreviewCard.propTypes = {
-  fontFamily: PropTypes.string.isRequired,
-  fontSizeKey: PropTypes.string.isRequired,
-  backgroundType: PropTypes.oneOf(["solid", "gradient", "image"]).isRequired,
-  backgroundColor: PropTypes.string.isRequired,
-  gradientStops: PropTypes.arrayOf(PropTypes.string).isRequired,
-  gradientStart: PropTypes.shape({
-    x: PropTypes.number,
-    y: PropTypes.number,
-  }),
-  gradientEnd: PropTypes.shape({
-    x: PropTypes.number,
-    y: PropTypes.number,
-  }),
-  gradientDirection: PropTypes.shape({
-    start: PropTypes.shape({ x: PropTypes.number, y: PropTypes.number }),
-    end: PropTypes.shape({ x: PropTypes.number, y: PropTypes.number }),
-  }),
-  backgroundImage: PropTypes.string,
-  backgroundImageOpacity: PropTypes.number,
-  isLightBg: PropTypes.bool.isRequired,
-  translationColor: PropTypes.string,
-  transliterationColor: PropTypes.string,
-  vishraamLongColor: PropTypes.string,
-  vishraamShortColor: PropTypes.string,
+  theme: readerThemeShape.isRequired,
+  /** The part a builder step is choosing; outlined, the rest drawn faintly. */
+  focus: PropTypes.oneOf(["gurbani", "vishraam", "transliteration", "translation", "accent"]),
+  /** The app's Font Size setting, to draw the lines at the Reader's size. */
+  fontSize: PropTypes.string,
 };
 
 export default LivePreviewCard;

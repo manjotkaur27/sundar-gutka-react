@@ -18,6 +18,7 @@ import {
   DASHBOARD_LAST_PUSH_KEY,
   RESTORED_TOP_BANIS_KEY,
 } from "../../services/dashboard/syncKeys";
+import { isClearingAccountData } from "../sync/accountBoundary";
 import {
   isAccountChange,
   purgeLocalUserData,
@@ -37,6 +38,8 @@ const mockInsertAudioSession = jest.fn(() => Promise.resolve());
 const mockIncrementBaniReadCount = jest.fn(() => Promise.resolve());
 const mockUpsertDailyActivity = jest.fn(() => Promise.resolve());
 const mockCancelAllReminders = jest.fn(() => Promise.resolve());
+const mockPruneThemeImages = jest.fn(() => Promise.resolve());
+const mockResetThemeImageCache = jest.fn();
 
 jest.mock("../../database/analytics", () => ({
   // Pinned to the anonymous store, which is the state every path here is about:
@@ -59,6 +62,12 @@ jest.mock("../../database/analytics", () => ({
 }));
 jest.mock("../actions", () => ({
   clearUserData: () => ({ type: "CLEAR_USER_DATA" }),
+  // A thunk in the app; its own behaviour is pinned in customThemes.test.js.
+  leaveCustomTheme: () => ({ type: "LEAVE_CUSTOM_THEME" }),
+}));
+jest.mock("../../theme/reader/customThemeImage", () => ({
+  pruneThemeImages: (...a) => mockPruneThemeImages(...a),
+  resetThemeImageCache: (...a) => mockResetThemeImageCache(...a),
 }));
 jest.mock("../notifications", () => ({
   cancelAllReminders: (...a) => mockCancelAllReminders(...a),
@@ -140,6 +149,42 @@ describe("purgeLocalUserData", () => {
   it("dispatches CLEAR_USER_DATA", async () => {
     await purgeLocalUserData(dispatch);
     expect(dispatch).toHaveBeenCalledWith({ type: "CLEAR_USER_DATA" });
+  });
+
+  // The sync watchers run inside the dispatch. Seen as an edit, the wipe would
+  // be queued as deleting every reminder on the account.
+  it("marks the wipe as an account boundary for exactly the length of the dispatch", async () => {
+    const seen = [];
+    await purgeLocalUserData((action) => seen.push([action.type, isClearingAccountData()]));
+    expect(seen).toEqual([
+      ["LEAVE_CUSTOM_THEME", true],
+      ["CLEAR_USER_DATA", true],
+    ]);
+    expect(isClearingAccountData()).toBe(false);
+  });
+
+  // The applied custom theme is one of the account's themes. Taken off after
+  // the wipe, the app would be left wearing a theme that no longer exists;
+  // taken off outside the boundary, the move to the default theme would be
+  // queued as the user's choice and pushed into the account next sign-in.
+  it("moves off the account's custom theme first, inside the boundary", async () => {
+    const seen = [];
+    await purgeLocalUserData((action) => seen.push(action.type));
+    expect(seen.indexOf("LEAVE_CUSTOM_THEME")).toBeLessThan(seen.indexOf("CLEAR_USER_DATA"));
+  });
+
+  // A photo of the person's own, left in the app's files after their themes
+  // have gone, is theirs on show on a shared phone. Nothing names one now.
+  it("deletes the account's theme photos from the phone, after the themes go", async () => {
+    const order = [];
+    mockPruneThemeImages.mockImplementationOnce(() => {
+      order.push("prune");
+      return Promise.resolve();
+    });
+    await purgeLocalUserData((action) => order.push(action.type));
+    expect(mockPruneThemeImages).toHaveBeenCalledWith([]);
+    expect(mockResetThemeImageCache).toHaveBeenCalledTimes(1);
+    expect(order.indexOf("CLEAR_USER_DATA")).toBeLessThan(order.indexOf("prune"));
   });
 
   // Redux forgetting the reminders does not unschedule them with the OS.

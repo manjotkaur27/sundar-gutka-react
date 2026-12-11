@@ -167,5 +167,23 @@ export const SET_REMOTE_THEMES = "SET_REMOTE_THEMES";
 // Settings sync bookkeeping: per-key clocks and server bases.
 export const MERGE_SETTINGS_SYNC_META = "MERGE_SETTINGS_SYNC_META";
 
-// Custom theme builder configuration
+// The Theme Builder: the applied custom theme, and the user's saved themes.
 export const SET_CUSTOM_THEME = "SET_CUSTOM_THEME";
+export const SAVE_CUSTOM_THEME = "SAVE_CUSTOM_THEME";
+export const RENAME_CUSTOM_THEME = "RENAME_CUSTOM_THEME";
+export const DELETE_CUSTOM_THEME = "DELETE_CUSTOM_THEME";
+// The saved themes as the account holds them, after a sync.
+export const REPLACE_SAVED_CUSTOM_THEMES = "REPLACE_SAVED_CUSTOM_THEMES";
+// A theme picture reaching the account, arriving from it, or refused by it.
+export const THEME_IMAGE_UPLOADED = "THEME_IMAGE_UPLOADED";
+export const THEME_IMAGE_DOWNLOADED = "THEME_IMAGE_DOWNLOADED";
+export const THEME_IMAGE_REFUSED = "THEME_IMAGE_REFUSED";
+// The curated background pictures: the server's catalog, the file this phone
+// keeps for each one in use, and the one chosen behind Light and behind Dark.
+export const SET_THEME_PRESETS = "SET_THEME_PRESETS";
+export const SET_PRESET_FILE = "SET_PRESET_FILE";
+export const SET_THEME_BACKGROUNDS = "SET_THEME_BACKGROUNDS";
+// The one-time notice that a theme photo is saved to the account.
+export const SEE_THEME_PHOTO_NOTICE = "SEE_THEME_PHOTO_NOTICE";
+// Custom theme sync bookkeeping: per-theme clocks, tombstones, server bases.
+export const MERGE_CUSTOM_THEMES_SYNC_META = "MERGE_CUSTOM_THEMES_SYNC_META";

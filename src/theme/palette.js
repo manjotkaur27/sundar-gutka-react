@@ -206,60 +206,70 @@ export const brandMarks = {
   readerProgress: { track: "#E0E0E0", fill: "#113979" },
 };
 
-export const themeBuilderPresets = {
-  solid: [
-    { label: "Dark", hex: neutral[950] },
-    { label: "Black", hex: neutral[1000] },
-    { label: "Navy", hex: "#0F1E36" },
-    { label: "Parchment", hex: "#FAF6ED" },
-    { label: "Cream", hex: "#F5EFEB" },
-    { label: "Kesari", hex: "#2D1E12" },
-  ],
-  gradient: [
-    { label: "Midnight", stops: ["#0F1E36", "#1E293B"] },
-    { label: "Charcoal", stops: ["#232526", "#0F0F0F"] },
-    { label: "Warm Kesari", stops: ["#3E1E0E", "#180E07"] },
-    { label: "Parchment Fade", stops: ["#FAF6ED", "#EAE0D0"] },
-    { label: "Royal Indigo", stops: ["#1A2A4A", "#0D1527"] },
-  ],
+// The Theme Builder's starting gradient and the swatches its colour picker
+// offers. Built from the ramps above wherever a ramp has the colour, so a
+// retuned token reaches the picker too.
+export const themeBuilderDefaults = {
+  gradientStops: [navy[800], navy[950]],
 };
 
-export const hueRainbowStops = [
-  "#FF0000",
-  "#FF7F00",
-  "#FFFF00",
-  "#00FF00",
-  "#00FFFF",
-  "#0000FF",
-  "#8B00FF",
-  "#FF0000",
-];
-
 export const colorPickerPalette = [
-  "#131416",
-  "#000000",
-  "#0F1E36",
-  "#1E293B",
-  "#1C3D5A",
-  "#0D4F9C",
-  "#1A6639",
-  "#2C9658",
+  neutral[950],
+  neutral[1000],
+  navy[950],
+  navy[800],
+  accent[700],
+  accent[300],
+  green[700],
+  green[500],
+  vishraam.short,
   "#3E1E0E",
-  "#4A2810",
-  "#8A5F14",
-  "#D35400",
+  gold[700],
+  vishraam.long,
+  red[600],
   "#FAF6ED",
-  "#F5EFEB",
-  "#E2E8F1",
-  "#FFFFFF",
+  neutral[200],
+  neutral[0],
 ];
 
-export const previewContrast = {
-  lightText: "#111827",
-  lightMuted: "#4B5563",
-  darkText: "#F9FAFB",
-  darkMuted: "#9CA3AF",
-  defaultBackground: "#1A1D24",
+// The Theme Builder's guided choices.
+//
+// `grounds` and `blends` are backgrounds, used exactly as they are. `hues` are
+// SEEDS for the colours that sit on a background: the builder moves each one
+// toward the page's ink only as far as reading on that background needs
+// (customTheme's readableOnAll), so a hue offered on a white page is a deeper
+// shade of the same hue than on a dark one, and every colour offered reads.
+// Seeds are light enough to read as they are on the darker grounds.
+export const themeBuilderChoices = {
+  grounds: {
+    night: neutral[950],
+    midnight: navy[950],
+    warmBrown: "#2A1E16",
+    forest: "#0F241C",
+    paper: "#FAF6ED",
+    white: neutral[0],
+    mist: neutral[100],
+  },
+  blends: {
+    nightSky: themeBuilderDefaults.gradientStops,
+    dawn: ["#1B2440", "#4A2E4E"],
+    ember: ["#22140C", "#4E2E18"],
+    forest: ["#0D221C", "#1F4A3B"],
+    morning: ["#FDF6E7", "#E3ECF7"],
+  },
+  hues: {
+    grey: "#B8BFCA",
+    gold: "#E8C26A",
+    saffron: "#F5A65B",
+    orange: "#F07A2E",
+    rose: "#F2A7B8",
+    lavender: "#C3B4F2",
+    sky: "#8EC2F5",
+    teal: "#4CC9BC",
+    green: "#7BD39F",
+    blue: "#6FA3F2",
+    red: "#F07B74",
+  },
 };
 
 export default {
@@ -271,8 +281,7 @@ export default {
   gold,
   vishraam,
   brandMarks,
-  themeBuilderPresets,
-  hueRainbowStops,
+  themeBuilderDefaults,
   colorPickerPalette,
-  previewContrast,
+  themeBuilderChoices,
 };

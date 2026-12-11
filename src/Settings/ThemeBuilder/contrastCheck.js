@@ -1,131 +1,84 @@
-import { accent, previewContrast, vishraam } from "@theme/palette";
-import { AA_CONTRAST, contrastRatio } from "../../theme/reader/contrast";
-import { hexToHsl } from "./colorPickerUtils";
+import { AA_CONTRAST } from "@theme/reader/contrast";
+import {
+  buildCustomReaderTheme,
+  minContrast,
+  sanitizeCustomTheme,
+  themeGrounds,
+} from "@theme/reader/customTheme";
 
-export const TEXT_CONTRAST_THRESHOLD = AA_CONTRAST; // 4.5:1
-export const ACCENT_CONTRAST_THRESHOLD = 3.0; // 3.0:1
+// Is a custom theme readable?
+//
+// Every colour here colours TEXT, so every check is against WCAG AA for text,
+// 4.5:1 — the Vishram colours included, since they paint the words themselves
+// rather than a mark beside them, and the accent, since it is the colour of
+// headings and links as well as of buttons.
+//
+// Each colour is measured against every colour it can actually sit on (see
+// themeGrounds): both ends of a gradient, and for an image the darkest and the
+// lightest the image can make the page. And it measures what the app will
+// really draw, by building the theme the same way the Reader does — so the
+// Gurbani ink and the app's own text checked here are the ones that render.
+
+export const TEXT_CONTRAST_THRESHOLD = AA_CONTRAST;
+
+const round1 = (n) => Math.floor(n * 10) / 10;
 
 /**
- * Checks contrast ratios for custom theme colors against the chosen background.
- *
- * @param {object} params
- * @param {string} [params.backgroundType] "solid" | "gradient" | "image"
- * @param {string} [params.backgroundColor] Hex string
- * @param {string[]} [params.gradientStops] Array of hex strings
- * @param {string} [params.translationColor] Hex string
- * @param {string} [params.transliterationColor] Hex string
- * @param {string} [params.vishraamLongColor] Hex string
- * @param {string} [params.vishraamShortColor] Hex string
- * @returns {object} { hasWarnings, warnings, items }
+ * @param {object} definition the builder's current custom theme definition.
+ * @returns {{ warnings: Array<{id: string, labelKey: string, ratio: number, minRequired: number}>,
+ *   theme: object|null }}
+ *   `warnings` is the review's list of what is hard to read; `theme` is the
+ *   built record the previews draw.
  */
-export const checkThemeContrast = ({
-  backgroundType = "solid",
-  backgroundColor = previewContrast.defaultBackground,
-  gradientStops = null,
-  translationColor = previewContrast.darkMuted,
-  transliterationColor = accent[300],
-  vishraamLongColor = vishraam.long,
-  vishraamShortColor = vishraam.short,
-} = {}) => {
-  const isGradient =
-    backgroundType === "gradient" && Array.isArray(gradientStops) && gradientStops.length >= 2;
-  const bgColors = isGradient
-    ? [gradientStops[0], gradientStops[1]]
-    : [backgroundColor || previewContrast.defaultBackground];
+export const checkThemeContrast = (definition) => {
+  const def = sanitizeCustomTheme(definition);
+  const theme = buildCustomReaderTheme(def);
+  if (!theme) return { warnings: [], theme: null };
 
-  const getMinRatio = (fg) => {
-    if (!fg) return 21;
-    const ratios = bgColors.map((bg) => contrastRatio(fg, bg) || 1);
-    return Math.min(...ratios);
+  const { chrome, reader } = themeGrounds(def);
+
+  // The app's own text is drawn on the custom ground wherever a screen shows
+  // it, so the weakest of the roles that sit straight on it is what counts.
+  // The accent is measured on its own below: it is a colour the user picks.
+  const chromeRatio = Math.min(
+    ...[theme.app.textPrimary, theme.app.textSecondary].map((color) => minContrast(color, chrome))
+  );
+
+  const measured = {
+    gurbani: minContrast(theme.text.gurbani.color, reader),
+    // Headings sit on the Reader's page and on every other screen's ground.
+    accent: minContrast(theme.app.accent, [...reader, ...chrome]),
+    translation: minContrast(theme.text.translation.color, reader),
+    transliteration: minContrast(theme.text.transliteration.color, reader),
+    vishraamLong: minContrast(theme.vishraam.main, reader),
+    vishraamShort: minContrast(theme.vishraam.yamki, reader),
+    chrome: chromeRatio,
   };
 
-  // Determine standard Gurbani text color based on ground luminance
-  const ground = bgColors[0];
-  let isLight = false;
-  try {
-    const hsl = hexToHsl(ground);
-    isLight = hsl.l >= 60;
-  } catch {
-    isLight = false;
-  }
-  const defaultGurbaniColor = isLight ? previewContrast.lightText : previewContrast.darkText;
-
-  const gurbaniRatio = getMinRatio(defaultGurbaniColor);
-  const translationRatio = getMinRatio(translationColor);
-  const transliterationRatio = getMinRatio(transliterationColor);
-  const vishraamLongRatio = getMinRatio(vishraamLongColor);
-  const vishraamShortRatio = getMinRatio(vishraamShortColor);
-
-  const isGurbaniWarning = gurbaniRatio < TEXT_CONTRAST_THRESHOLD;
-  const isTranslationWarning = translationRatio < TEXT_CONTRAST_THRESHOLD;
-  const isTransliterationWarning = transliterationRatio < TEXT_CONTRAST_THRESHOLD;
-  const isVishraamLongWarning = vishraamLongRatio < ACCENT_CONTRAST_THRESHOLD;
-  const isVishraamShortWarning = vishraamShortRatio < ACCENT_CONTRAST_THRESHOLD;
-
-  const warnings = [];
-
-  if (isGurbaniWarning) {
-    warnings.push({
-      id: "gurbani",
-      labelKey: "contrast_warning_gurbani",
-      ratio: Number(gurbaniRatio.toFixed(1)),
+  // One banner line per thing the user can act on; the two Vishram colours
+  // share one, reporting the weaker.
+  const lines = [
+    ["gurbani", "contrast_warning_gurbani", measured.gurbani],
+    ["accent", "contrast_warning_accent", measured.accent],
+    ["translation", "contrast_warning_translation", measured.translation],
+    ["transliteration", "contrast_warning_transliteration", measured.transliteration],
+    [
+      "vishraam",
+      "contrast_warning_vishraam",
+      Math.min(measured.vishraamLong, measured.vishraamShort),
+    ],
+    ["chrome", "contrast_warning_chrome", measured.chrome],
+  ];
+  const warnings = lines
+    .filter(([, , ratio]) => ratio < TEXT_CONTRAST_THRESHOLD)
+    .map(([id, labelKey, ratio]) => ({
+      id,
+      labelKey,
+      ratio: round1(ratio),
       minRequired: TEXT_CONTRAST_THRESHOLD,
-    });
-  }
+    }));
 
-  if (isTranslationWarning) {
-    warnings.push({
-      id: "translation",
-      labelKey: "contrast_warning_translation",
-      ratio: Number(translationRatio.toFixed(1)),
-      minRequired: TEXT_CONTRAST_THRESHOLD,
-    });
-  }
-
-  if (isTransliterationWarning) {
-    warnings.push({
-      id: "transliteration",
-      labelKey: "contrast_warning_transliteration",
-      ratio: Number(transliterationRatio.toFixed(1)),
-      minRequired: TEXT_CONTRAST_THRESHOLD,
-    });
-  }
-
-  if (isVishraamLongWarning || isVishraamShortWarning) {
-    warnings.push({
-      id: "vishraam",
-      labelKey: "contrast_warning_vishraam",
-      ratio: Number(Math.min(vishraamLongRatio, vishraamShortRatio).toFixed(1)),
-      minRequired: ACCENT_CONTRAST_THRESHOLD,
-    });
-  }
-
-  return {
-    hasWarnings: warnings.length > 0,
-    warnings,
-    items: {
-      gurbani: {
-        ratio: Number(gurbaniRatio.toFixed(1)),
-        isWarning: isGurbaniWarning,
-      },
-      translation: {
-        ratio: Number(translationRatio.toFixed(1)),
-        isWarning: isTranslationWarning,
-      },
-      transliteration: {
-        ratio: Number(transliterationRatio.toFixed(1)),
-        isWarning: isTransliterationWarning,
-      },
-      vishraamLong: {
-        ratio: Number(vishraamLongRatio.toFixed(1)),
-        isWarning: isVishraamLongWarning,
-      },
-      vishraamShort: {
-        ratio: Number(vishraamShortRatio.toFixed(1)),
-        isWarning: isVishraamShortWarning,
-      },
-    },
-  };
+  return { warnings, theme };
 };
 
 export default checkThemeContrast;

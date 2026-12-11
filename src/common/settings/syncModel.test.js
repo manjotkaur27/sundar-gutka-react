@@ -107,6 +107,18 @@ describe("applySyncResult", () => {
     expect(next.clocks.fontSize).toBe(6000);
   });
 
+  it("keeps a local change the server has not moved past, even before its clock is stamped", () => {
+    // The clock waits for the edit to settle. A sync answer landing in that
+    // moment carries the copy this device already saw, and must not undo it.
+    const snapshot = snapshotSettings(state({ fontSize: "SMALL" }));
+    const meta = { ...emptySettingsSync(), base: { fontSize: 4000 } };
+    const { actions } = applySyncResult(server({ fontSize: { value: "LARGE", updatedAt: 4000 } }), {
+      snapshot,
+      meta,
+    });
+    expect(actions).toEqual([]);
+  });
+
   it("does not re-dispatch a value the device already holds", () => {
     const snapshot = snapshotSettings(state({ fontSize: "LARGE" }));
     const large = server({ fontSize: { value: "LARGE", updatedAt: 4000 } });
@@ -129,5 +141,55 @@ describe("applySyncResult", () => {
     const large = server({ fontSize: { value: "LARGE", updatedAt: 4000 } });
     const { meta: next } = applySyncResult(large, { snapshot, meta });
     expect(next.clocks.fontSize).toBeUndefined();
+  });
+});
+
+describe("the applied custom theme's photo", () => {
+  const applied = {
+    id: "custom_1",
+    name: "Photo",
+    backgroundType: "image",
+    backgroundColor: "#202830",
+    backgroundImage: "bg-1.jpg",
+    backgroundImageId: "img-1",
+  };
+  const { backgroundImage: localFile, ...fromAccount } = applied;
+
+  it("travels as the account's id, never as this phone's file name", () => {
+    const snap = snapshotSettings(state({ customThemeConfig: applied }));
+    expect(snap.customThemeConfig.backgroundImageId).toBe("img-1");
+    expect(snap.customThemeConfig).not.toHaveProperty("backgroundImage");
+  });
+
+  it("does not count a downloaded file landing as a change to send", () => {
+    const before = snapshotSettings(state({ customThemeConfig: { ...applied, backgroundImage: null } }));
+    const after = snapshotSettings(state({ customThemeConfig: applied }));
+    expect(diffSettings(before, after)).toEqual([]);
+  });
+
+  it("arrives joined to this phone's file for the same photo", () => {
+    const local = state({
+      customThemeConfig: null,
+      savedCustomThemes: [applied],
+    });
+    const { actions } = applySyncResult(
+      { settings: { customThemeConfig: { value: { ...fromAccount, name: "Renamed" }, updatedAt: 10 } } },
+      { snapshot: snapshotSettings(local), meta: emptySettingsSync(), state: local }
+    );
+    expect(actions).toEqual([
+      {
+        type: SYNCED_SETTINGS.customThemeConfig,
+        value: expect.objectContaining({ name: "Renamed", backgroundImage: localFile }),
+      },
+    ]);
+  });
+
+  it("arrives without a file when this phone has not got the photo yet", () => {
+    const local = state({ customThemeConfig: null, savedCustomThemes: [] });
+    const { actions } = applySyncResult(
+      { settings: { customThemeConfig: { value: fromAccount, updatedAt: 10 } } },
+      { snapshot: snapshotSettings(local), meta: emptySettingsSync(), state: local }
+    );
+    expect(actions[0].value).toMatchObject({ backgroundImageId: "img-1", backgroundImage: null });
   });
 });

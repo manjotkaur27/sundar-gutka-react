@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { Appearance } from "react-native";
 import { useSelector, useDispatch } from "react-redux";
 import { appearanceFor } from "@theme/reader/resolve";
+import { useCustomThemeUpkeep } from "@theme/reader/useCustomThemeImage";
 import useThemeRegistry from "@theme/reader/useThemeRegistry";
 import PropTypes from "prop-types";
 import { lightTheme, darkTheme } from "@theme";
@@ -16,6 +17,7 @@ const ThemeProvider = ({ children }) => {
   // appearance and recolours the app exactly as a bundled one does.
   const { byId } = useThemeRegistry();
   const fontFace = useSelector((state) => state.fontFace);
+  useCustomThemeUpkeep();
   const [systemColorScheme, setSystemColorScheme] = useState(Appearance.getColorScheme());
 
   useEffect(() => {

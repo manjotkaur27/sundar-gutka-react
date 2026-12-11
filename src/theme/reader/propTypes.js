@@ -12,6 +12,19 @@ const colorSlot = PropTypes.shape({
   shadow: PropTypes.string,
 });
 
+/** One orientation's crop of a picture (see pictureLayout). */
+const placementShape = PropTypes.shape({
+  fit: PropTypes.oneOf(["fill", "fit"]).isRequired,
+  x: PropTypes.number.isRequired,
+  y: PropTypes.number.isRequired,
+  zoom: PropTypes.number.isRequired,
+});
+
+const pictureLayoutShape = PropTypes.shape({
+  portrait: placementShape.isRequired,
+  landscape: placementShape.isRequired,
+});
+
 const readerThemeShape = PropTypes.shape({
   id: PropTypes.string.isRequired,
   nameKey: PropTypes.string.isRequired,
@@ -23,6 +36,7 @@ const readerThemeShape = PropTypes.shape({
     imageOpacity: PropTypes.number,
     imageRepeat: PropTypes.string,
     imageSize: PropTypes.string,
+    imagePlacement: pictureLayoutShape,
     gradientCss: PropTypes.string,
   }).isRequired,
   text: PropTypes.shape({
@@ -37,6 +51,7 @@ const readerThemeShape = PropTypes.shape({
     lineHeightRatio: PropTypes.number,
     letterSpacing: PropTypes.number,
     preferredFontFace: PropTypes.string,
+    verseAlign: PropTypes.string,
   }).isRequired,
   border: PropTypes.shape({
     width: PropTypes.number,
@@ -54,4 +69,5 @@ const readerThemeShape = PropTypes.shape({
   }),
 });
 
+export { pictureLayoutShape, placementShape };
 export default readerThemeShape;

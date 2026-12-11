@@ -1,375 +1,289 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { StyleSheet, TextInput, TouchableOpacity, View } from "react-native";
-import LinearGradient from "react-native-linear-gradient";
-import { Slider } from "@miblanchard/react-native-slider";
-import { Icon } from "@rneui/themed";
-import { colorPickerPalette, hueRainbowStops } from "@theme/palette";
-import { contrastRatio } from "@theme/reader/contrast";
+import React, { useEffect, useState } from "react";
+import { Pressable, TextInput, View } from "react-native";
+import { colorPickerPalette } from "@theme/palette";
 import PropTypes from "prop-types";
+import useTextScale from "@common/hooks/useTextScale";
 import useTokens from "@common/hooks/useTokens";
-import { CloseIcon } from "@common/icons";
-import { STRINGS, constant } from "@common";
+import { osScaleCap } from "@common/textScale";
+import { STRINGS } from "@common";
 import { Button, Text } from "../../../common/components/ui";
-import Overlay from "../../../common/components/ui/Overlay";
-import { hexToHsl, hslToHex } from "../colorPickerUtils";
+import { hexToHsl, hslToHex, normalizeHex, parseHexInput } from "../colorPickerUtils";
+import ThemeDialog from "./ThemeDialog";
+import ThemeSlider from "./ThemeSlider";
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 16,
-  },
-  modalContainer: {
-    width: "100%",
-    maxWidth: 400,
-    borderRadius: 20,
-    overflow: "hidden",
-  },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  body: {
-    padding: 20,
-    gap: 16,
-  },
-  previewRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 14,
-  },
-  swatchPreview: {
-    width: 56,
-    height: 56,
-    borderRadius: 14,
-    borderWidth: 2,
-  },
-  hexInputWrapper: {
-    flexDirection: "row",
-    alignItems: "center",
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    height: 38,
-  },
-  hexInput: {
-    flex: 1,
-    fontSize: 14,
-    paddingVertical: 0,
-    fontFamily: constant.BALOO_PAAJI_SEMI_BOLD,
-  },
-  sliderContainer: {
-    gap: 6,
-  },
-  sliderTrackGradient: {
-    height: 12,
-    borderRadius: 6,
-    width: "100%",
-    position: "absolute",
-    top: 14,
-  },
-  slider: {
-    height: 40,
-  },
-  thumb: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    borderWidth: 2,
-  },
-  quickPaletteGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 10,
-    marginTop: 6,
-  },
-  paletteDot: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    borderWidth: 1,
-  },
-  footer: {
-    marginTop: 10,
-  },
-});
+const SWATCH = 56;
+const DOT = 32;
+const LIGHTNESS = { min: 5, max: 95 };
+// The hue track, built from the same conversion the slider uses, so a position
+// on the track is exactly the colour that position gives.
+const HUE_TRACK = [0, 60, 120, 180, 240, 300, 360].map((h) => hslToHex(h, 100, 50));
+const FALLBACK = colorPickerPalette[0];
 
+const clampLightness = (l) => Math.min(LIGHTNESS.max, Math.max(LIGHTNESS.min, l));
+
+// Picks one colour.
+//
+// The HEX is the colour; HSL only positions the sliders. Opening and pressing
+// Done hands back exactly the colour that came in — it is never rebuilt from
+// rounded slider values. A slider or a swatch replaces the hex; typing does
+// too, but only once the code is complete, so a six-digit code can be typed
+// straight through and the field never rewrites itself mid-entry.
+//
+// Whether the colour reads on the background is told on the theme's review,
+// not here, so picking a colour is never interrupted by a warning.
+//
+// A colour that can be automatic passes `onAutomatic`, which adds the button
+// that hands it back. While it IS automatic, Done with the colour untouched
+// leaves it automatic: looking at a colour is not choosing it.
 const ColorPickerModal = ({
   visible,
-  initialColor = "",
-  title = "Pick Color",
-  contrastAgainstColor = null,
-  minRequiredContrast = 4.5,
+  title,
+  initialColor = undefined,
+  automatic = false,
+  onAutomatic = null,
   onSelect,
   onClose,
 }) => {
-  const { c } = useTokens();
+  const { c, space, layout, radii } = useTokens();
+  const { app: multiplier, max } = useTextScale();
+  const [hex, setHex] = useState(FALLBACK);
+  const [hsl, setHsl] = useState(() => hexToHsl(FALLBACK));
+  const [text, setText] = useState("");
 
-  const [hue, setHue] = useState(210);
-  const [saturation, setSaturation] = useState(70);
-  const [lightness, setLightness] = useState(30);
-  const [hexInput, setHexInput] = useState("");
+  const show = (next, nextHsl = hexToHsl(next)) => {
+    setHex(next);
+    setHsl(nextHsl);
+    setText(next.slice(1));
+  };
 
   useEffect(() => {
-    if (visible && initialColor) {
-      const hsl = hexToHsl(initialColor);
-      setHue(hsl.h);
-      setSaturation(hsl.s);
-      setLightness(hsl.l);
-    }
+    if (visible) show(normalizeHex(initialColor) || FALLBACK);
   }, [visible, initialColor]);
 
-  const currentColor = useMemo(
-    () => hslToHex(hue, saturation, lightness),
-    [hue, saturation, lightness]
-  );
+  const moveSlider = (patch) => {
+    const next = { ...hsl, ...patch };
+    show(hslToHex(next.h, next.s, next.l), next);
+  };
 
-  const contrast = useMemo(() => {
-    if (!contrastAgainstColor) return null;
-    const ratio = contrastRatio(currentColor, contrastAgainstColor);
-    if (ratio === null) return null;
-    return Number(ratio.toFixed(1));
-  }, [currentColor, contrastAgainstColor]);
-
-  const isGoodContrast = contrast !== null && contrast >= minRequiredContrast;
-
-  useEffect(() => {
-    setHexInput(currentColor.replace(/^#/, "").toUpperCase());
-  }, [currentColor]);
-
-  const handleHexInputChange = (text) => {
-    const cleaned = text
+  const onChangeText = (input) => {
+    const clean = input
       .replace(/[^0-9A-Fa-f]/g, "")
       .slice(0, 6)
       .toUpperCase();
-    setHexInput(cleaned);
-    if (cleaned.length === 3 || cleaned.length === 6) {
-      const hsl = hexToHsl(`#${cleaned}`);
-      setHue(hsl.h);
-      setSaturation(hsl.s);
-      setLightness(hsl.l);
+    setText(clean);
+    const complete = parseHexInput(clean);
+    if (complete) {
+      setHex(complete);
+      setHsl(hexToHsl(complete));
     }
   };
 
-  const pureHueColor = useMemo(() => hslToHex(hue, 100, 50), [hue]);
-
-  const lightnessRamp = useMemo(
-    () => [c.scrim, pureHueColor, c.surface],
-    [c.scrim, pureHueColor, c.surface]
-  );
-
-  const handleSelectQuickColor = (hex) => {
-    const hsl = hexToHsl(hex);
-    setHue(hsl.h);
-    setSaturation(hsl.s);
-    setLightness(hsl.l);
+  // Leaving the field settles it: a three-digit shorthand is expanded, and an
+  // unfinished code goes back to the colour currently shown.
+  const settleText = () => {
+    const committed = parseHexInput(text, { allowShort: true });
+    if (committed) show(committed);
+    else setText(hex.slice(1));
+    return committed || hex;
   };
 
-  const handleConfirm = () => {
-    onSelect(currentColor);
+  const confirm = () => {
+    const picked = settleText();
+    if (!automatic || picked !== normalizeHex(initialColor)) onSelect(picked);
     onClose();
   };
 
+  const useAutomatic = () => {
+    onAutomatic();
+    onClose();
+  };
+
+  const lightness = clampLightness(hsl.l);
+  const grow = { flexGrow: 1, flexBasis: "auto" };
+
   return (
-    <Overlay visible={visible} animationType="fade" onRequestClose={onClose}>
-      <View style={[styles.backdrop, { backgroundColor: c.scrim }]}>
-        <View style={[styles.modalContainer, { backgroundColor: c.surfaceElevated }]}>
-          {/* Header */}
-          <View style={[styles.header, { borderBottomColor: c.border }]}>
-            <Text variant="subheading" style={{ color: c.textPrimary }}>
-              {title || "Pick Color"}
+    <ThemeDialog
+      visible={visible}
+      title={title}
+      onClose={onClose}
+      footer={
+        // A wrapping row, like the save dialog: side by side when they fit, one
+        // per line when a translation makes them too wide.
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
+          {onAutomatic ? (
+            <Button
+              title={STRINGS.use_automatic}
+              variant="secondary"
+              onPress={useAutomatic}
+              style={grow}
+              testID="color-automatic"
+            />
+          ) : null}
+          <Button
+            title={STRINGS.DONE}
+            variant="primary"
+            onPress={confirm}
+            style={grow}
+            testID="color-done"
+          />
+        </View>
+      }
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
+        <View
+          style={{
+            width: SWATCH,
+            height: SWATCH,
+            borderRadius: radii.md,
+            backgroundColor: hex,
+            borderWidth: layout.borderWidth.hairline,
+            borderColor: c.borderStrong,
+          }}
+        />
+        <View style={{ flex: 1, gap: space.xs }}>
+          <Text variant="bodySmall" color="textSecondary">
+            {STRINGS.current_selection}
+          </Text>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              minHeight: layout.touchTarget,
+              paddingHorizontal: space.md,
+              borderRadius: radii.sm,
+              borderWidth: layout.borderWidth.hairline,
+              borderColor: c.borderStrong,
+              backgroundColor: c.surface,
+            }}
+          >
+            <Text variant="label" color="textSecondary">
+              #
             </Text>
-            <TouchableOpacity
-              onPress={onClose}
-              accessibilityLabel={STRINGS.CLOSE || "Close"}
-              accessibilityRole="button"
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            >
-              <CloseIcon size={20} color={c.textPrimary} />
-            </TouchableOpacity>
-          </View>
-
-          {/* Body */}
-          <View style={styles.body}>
-            {/* Live Color Swatch & Hex Input */}
-            <View style={styles.previewRow}>
-              <View
-                style={[
-                  styles.swatchPreview,
-                  { backgroundColor: currentColor, borderColor: c.border },
-                ]}
-              />
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text variant="label" style={{ color: c.textPrimary }}>
-                  Current Selection
-                </Text>
-                <View
-                  style={[
-                    styles.hexInputWrapper,
-                    { backgroundColor: c.surface, borderColor: c.border },
-                  ]}
-                >
-                  <Text variant="label" style={{ color: c.textSecondary, marginRight: 4 }}>
-                    #
-                  </Text>
-                  <TextInput
-                    value={hexInput}
-                    onChangeText={handleHexInputChange}
-                    placeholder="RRGGBB"
-                    placeholderTextColor={c.textDisabled}
-                    autoCapitalize="characters"
-                    autoCorrect={false}
-                    maxLength={6}
-                    style={[styles.hexInput, { color: c.textPrimary }]}
-                  />
-                </View>
-                {contrast !== null && (
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 4,
-                      marginTop: 2,
-                    }}
-                  >
-                    <Icon
-                      name={isGoodContrast ? "check-circle" : "warning"}
-                      type="material"
-                      size={14}
-                      color={isGoodContrast ? c.success : c.gold}
-                    />
-                    <Text
-                      variant="caption"
-                      style={{
-                        color: isGoodContrast ? c.success : c.gold,
-                        fontWeight: "500",
-                      }}
-                    >
-                      {STRINGS.contrast_ratio || "Contrast"}: {contrast}:1 (
-                      {isGoodContrast
-                        ? STRINGS.contrast_good || "Good"
-                        : STRINGS.contrast_poor || "Poor"}
-                      )
-                    </Text>
-                  </View>
-                )}
-              </View>
-            </View>
-
-            {/* 1. Hue Spectrum Slider */}
-            <View style={styles.sliderContainer}>
-              <Text variant="caption" style={{ color: c.textSecondary }}>
-                Color (Hue)
-              </Text>
-              <View style={{ position: "relative" }}>
-                <LinearGradient
-                  colors={hueRainbowStops}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                  style={styles.sliderTrackGradient}
-                />
-                <Slider
-                  value={hue}
-                  minimumValue={0}
-                  maximumValue={360}
-                  step={1}
-                  onValueChange={([val]) => setHue(Math.round(val))}
-                  containerStyle={styles.slider}
-                  trackStyle={{ height: 12, borderRadius: 6, backgroundColor: "transparent" }}
-                  thumbStyle={[
-                    styles.thumb,
-                    {
-                      backgroundColor: hslToHex(hue, 100, 50),
-                      borderColor: c.surface,
-                    },
-                  ]}
-                />
-              </View>
-            </View>
-
-            {/* 2. Lightness Slider (Ramp) */}
-            <View style={styles.sliderContainer}>
-              <Text variant="caption" style={{ color: c.textSecondary }}>
-                Brightness
-              </Text>
-              <View style={{ position: "relative" }}>
-                <LinearGradient
-                  colors={lightnessRamp}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                  style={styles.sliderTrackGradient}
-                />
-                <Slider
-                  value={lightness}
-                  minimumValue={5}
-                  maximumValue={95}
-                  step={1}
-                  onValueChange={([val]) => setLightness(Math.round(val))}
-                  containerStyle={styles.slider}
-                  trackStyle={{ height: 12, borderRadius: 6, backgroundColor: "transparent" }}
-                  thumbStyle={[
-                    styles.thumb,
-                    {
-                      backgroundColor: currentColor,
-                      borderColor: c.surface,
-                    },
-                  ]}
-                />
-              </View>
-            </View>
-
-            {/* 3. Quick Color Presets */}
-            <View style={styles.sliderContainer}>
-              <Text variant="caption" style={{ color: c.textSecondary }}>
-                Quick Presets
-              </Text>
-              <View style={styles.quickPaletteGrid}>
-                {colorPickerPalette.map((hex) => (
-                  <TouchableOpacity
-                    key={hex}
-                    onPress={() => handleSelectQuickColor(hex)}
-                    style={[
-                      styles.paletteDot,
-                      {
-                        backgroundColor: hex,
-                        borderColor:
-                          hex.toLowerCase() === currentColor.toLowerCase()
-                            ? c.accent || c.primary
-                            : c.border,
-                      },
-                    ]}
-                  />
-                ))}
-              </View>
-            </View>
-
-            {/* Confirm Button */}
-            <View style={styles.footer}>
-              <Button
-                title={STRINGS.DONE || "Select Color"}
-                variant="primary"
-                onPress={handleConfirm}
-                fullWidth
-              />
-            </View>
+            <TextInput
+              value={text}
+              onChangeText={onChangeText}
+              onBlur={settleText}
+              onSubmitEditing={settleText}
+              placeholder="RRGGBB"
+              placeholderTextColor={c.textDisabled}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              // Seven, not six: a pasted "#D35400" must arrive whole — the
+              // handler strips the "#" and keeps six digits.
+              maxLength={7}
+              returnKeyType="done"
+              accessibilityLabel={STRINGS.hex_code}
+              allowFontScaling
+              maxFontSizeMultiplier={osScaleCap(multiplier, max)}
+              testID="hex-input"
+              style={{
+                flex: 1,
+                paddingVertical: space.sm,
+                paddingStart: space.xs,
+                fontSize: 16 * multiplier,
+                color: c.textPrimary,
+              }}
+            />
           </View>
         </View>
       </View>
-    </Overlay>
+
+      <ThemeSlider
+        label={STRINGS.hue}
+        value={hsl.h}
+        min={0}
+        max={360}
+        step={1}
+        accessibilityStep={10}
+        valueText={`${Math.round(hsl.h)}°`}
+        onChange={(h) => moveSlider({ h })}
+        trackColors={HUE_TRACK}
+        thumbColor={hslToHex(hsl.h, 100, 50)}
+      />
+
+      {/* Without it a grey — white, black, or any colour a hex code made
+          grey — could never take on a hue: moving the hue of a colour with no
+          saturation changes nothing. */}
+      <ThemeSlider
+        label={STRINGS.saturation}
+        value={hsl.s}
+        min={0}
+        max={100}
+        step={1}
+        accessibilityStep={5}
+        valueText={`${Math.round(hsl.s)}%`}
+        onChange={(s) => moveSlider({ s })}
+        trackColors={[hslToHex(hsl.h, 0, lightness), hslToHex(hsl.h, 100, lightness)]}
+        thumbColor={hex}
+      />
+
+      <ThemeSlider
+        label={STRINGS.brightness}
+        value={lightness}
+        min={LIGHTNESS.min}
+        max={LIGHTNESS.max}
+        step={1}
+        accessibilityStep={5}
+        valueText={`${Math.round(lightness)}%`}
+        onChange={(l) => moveSlider({ l })}
+        trackColors={[
+          hslToHex(hsl.h, hsl.s, LIGHTNESS.min),
+          hslToHex(hsl.h, hsl.s, 50),
+          hslToHex(hsl.h, hsl.s, LIGHTNESS.max),
+        ]}
+        thumbColor={hex}
+      />
+
+      <View style={{ gap: space.xs }}>
+        <Text variant="caption" color="textSecondary">
+          {STRINGS.quick_presets}
+        </Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap" }} accessibilityRole="radiogroup">
+          {colorPickerPalette.map((swatch) => {
+            const value = normalizeHex(swatch);
+            const isSelected = value === hex;
+            return (
+              <Pressable
+                key={value}
+                onPress={() => show(value)}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: isSelected }}
+                accessibilityLabel={STRINGS.color_swatch.replace("{hex}", value)}
+                style={{
+                  width: layout.touchTarget,
+                  height: layout.touchTarget,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <View
+                  style={{
+                    width: DOT,
+                    height: DOT,
+                    borderRadius: DOT / 2,
+                    backgroundColor: value,
+                    borderWidth: isSelected ? 3 : layout.borderWidth.hairline,
+                    borderColor: isSelected ? c.accent : c.borderStrong,
+                  }}
+                />
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+    </ThemeDialog>
   );
 };
 
 ColorPickerModal.propTypes = {
   visible: PropTypes.bool.isRequired,
+  /** Localised: which colour is being picked. */
+  title: PropTypes.string.isRequired,
   initialColor: PropTypes.string,
-  title: PropTypes.string,
-  contrastAgainstColor: PropTypes.string,
-  minRequiredContrast: PropTypes.number,
+  /** The colour is automatic now, and `initialColor` is the one worked out. */
+  automatic: PropTypes.bool,
+  /** Hands the colour back to automatic; omit for a colour that cannot be. */
+  onAutomatic: PropTypes.func,
   onSelect: PropTypes.func.isRequired,
   onClose: PropTypes.func.isRequired,
 };

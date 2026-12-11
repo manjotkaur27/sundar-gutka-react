@@ -1,8 +1,9 @@
 import { useCallback } from "react";
-import { useDispatch, useSelector } from "react-redux";
+import { useDispatch, useSelector, useStore } from "react-redux";
 import { syncAll } from "../../services/sync/syncRegistry";
 import { setAuthSession, clearAuthSession, setAuthBusy } from "../actions";
 import { showConfirm } from "../components/ConfirmDialog";
+import { unsentThemeIds } from "../customThemes/syncModel";
 import { trackSsoEvent } from "../firebase/analytics";
 import STRINGS from "../localization";
 import {
@@ -22,6 +23,11 @@ import withDeadline from "../withDeadline";
 // watching a spinner thinks the app has hung.
 const SIGN_OUT_FLUSH_MS = 6000;
 
+// True while a theme change on this phone has not reached the account. Signing
+// out takes the account's themes off the phone, and such a change with them.
+const hasUnsentThemes = (state) =>
+  unsentThemeIds({ themes: state.savedCustomThemes, meta: state.customThemesSync }).length > 0;
+
 /**
  * Sign-in / sign-out actions shared by the Settings account row and the
  * Dashboard header avatar, so the busy-state, toast and dispatch handling lives
@@ -36,6 +42,7 @@ const SIGN_OUT_FLUSH_MS = 6000;
  */
 const useSsoActions = ({ entryPoint = "unknown" } = {}) => {
   const dispatch = useDispatch();
+  const store = useStore();
   const { status, user, busy } = useSelector((state) => state.auth);
 
   const signIn = useCallback(async () => {
@@ -61,11 +68,26 @@ const useSsoActions = ({ entryPoint = "unknown" } = {}) => {
     }
   }, [busy, dispatch, entryPoint]);
 
-  const signOut = useCallback(() => {
+  const signOut = useCallback(async () => {
     if (busy) return;
+    // A theme change not yet on the account would be lost with the themes.
+    // It is tried first, and only what still cannot go up is warned about —
+    // in the one dialog, worded for it. One dialog, never a second after it:
+    // iOS refuses a Modal presented while another is still closing, and a
+    // question nobody sees would leave sign-out waiting on it.
+    let unsent = hasUnsentThemes(store.getState());
+    if (unsent) {
+      dispatch(setAuthBusy(true));
+      try {
+        await withDeadline(syncAll(), SIGN_OUT_FLUSH_MS, false);
+      } finally {
+        dispatch(setAuthBusy(false));
+      }
+      unsent = hasUnsentThemes(store.getState());
+    }
     showConfirm({
-      title: STRINGS.SIGN_OUT_CONFIRM_TITLE,
-      message: STRINGS.SIGN_OUT_CONFIRM_MESSAGE,
+      title: unsent ? STRINGS.SIGN_OUT_UNSAVED_THEMES_TITLE : STRINGS.SIGN_OUT_CONFIRM_TITLE,
+      message: unsent ? STRINGS.SIGN_OUT_UNSAVED_THEMES_MESSAGE : STRINGS.SIGN_OUT_CONFIRM_MESSAGE,
       cancelText: STRINGS.CANCEL,
       confirmText: STRINGS.SIGN_OUT,
       destructive: true,
@@ -124,7 +146,7 @@ const useSsoActions = ({ entryPoint = "unknown" } = {}) => {
         }
       },
     });
-  }, [busy, dispatch, entryPoint]);
+  }, [busy, dispatch, entryPoint, store]);
 
   /**
    * Delete the Khalis account itself, not just this device's session.

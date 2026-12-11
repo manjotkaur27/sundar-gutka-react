@@ -75,3 +75,31 @@ describe("a tapped reminder", () => {
     expect(navigationRef.navigate).not.toHaveBeenCalled();
   });
 });
+
+// Seva and Dashboard exist only as tabs inside the root stack's MainTabs. A
+// bare navigate("Seva") reached them only while the tabs were showing; from
+// the Reader no navigator had that route and the tap did nothing.
+describe("a tapped campaign for a tab", () => {
+  const campaignTap = (route) => ({ notification: { data: { route } } });
+  const tabFor = (screen) => ["MainTabs", { screen }, { pop: true }];
+
+  it.each([
+    ["seva", "Seva"],
+    ["dashboard", "Dashboard"],
+  ])("opens %s through MainTabs without stacking another", async (route, screen) => {
+    navigationRef.isReady.mockReturnValue(true);
+    await navigateTo(campaignTap(route));
+    expect(navigationRef.navigate).toHaveBeenCalledTimes(1);
+    expect(navigationRef.navigate).toHaveBeenCalledWith(...tabFor(screen));
+  });
+
+  it("is held with the same arguments when it launched the app", async () => {
+    navigationRef.isReady.mockReturnValue(false);
+    await navigateTo(campaignTap("seva"));
+    expect(navigationRef.navigate).not.toHaveBeenCalled();
+
+    navigationRef.isReady.mockReturnValue(true);
+    flushPendingNotificationRoute();
+    expect(navigationRef.navigate).toHaveBeenCalledWith(...tabFor("Seva"));
+  });
+});

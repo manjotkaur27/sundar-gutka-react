@@ -1,3 +1,4 @@
+import { reportTokenRejected } from "@common/sso/sessionRejection";
 import { readToken } from "@common/sso/tokenStore";
 import { isNetworkFailure, logError, logMessage } from "@common";
 
@@ -15,9 +16,17 @@ const TIMEOUT_MS = 15000;
 /** Statuses that mean "try again later" rather than "the request was wrong". */
 export const isTransientStatus = (status) => status === 0 || status === 429 || status >= 500;
 
-export const request = async (url, { method = "GET", body, token } = {}) => {
+/**
+ * `body` is sent as JSON; `formData` (a FormData) as multipart, with the
+ * boundary header left to fetch. An upload can take longer than a JSON call
+ * on a slow connection, so `timeoutMs` can be raised for it.
+ */
+export const request = async (
+  url,
+  { method = "GET", body, formData, token, timeoutMs = TIMEOUT_MS } = {}
+) => {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     const response = await fetch(url, {
@@ -27,8 +36,10 @@ export const request = async (url, { method = "GET", body, token } = {}) => {
         ...(payload ? { "Content-Type": "application/json" } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: payload,
+      body: formData ?? payload,
     });
+    // The token itself was refused, not this request: the session hears of it.
+    if (response.status === 401 && token) reportTokenRejected(token);
     if (response.status === 204) return { ok: true, status: 204, data: null };
     const text = await response.text();
     let data = null;

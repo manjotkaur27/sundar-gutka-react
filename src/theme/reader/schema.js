@@ -42,6 +42,9 @@ const ALLOWED_SHAPE = {
     imageOpacity: true,
     imageRepeat: true,
     imageSize: true,
+    // A picture's crop for each orientation (see pictureLayout). When set it
+    // decides the size and position, and imageSize is not read.
+    imagePlacement: true,
     gradientCss: true,
   },
   text: {
@@ -66,6 +69,8 @@ const ALLOWED_SHAPE = {
     // grounds, but on a low-contrast parchment the dimmed words drop close to
     // the paper, so a warm theme needs to dim less.
     larivaarAssistOpacity: true,
+    // How verses line up (see VERSE_ALIGNMENTS in customTheme.js).
+    verseAlign: true,
   },
   // The reading frame. `gap` > 0 draws a SECOND concentric rule that far inside
   // the first, for a ruled-manuscript page. Its four parts each take their own

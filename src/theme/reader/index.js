@@ -14,4 +14,5 @@ export {
   remoteThemeName,
 } from "./registry";
 export { default as useThemeRegistry } from "./useThemeRegistry";
+export { useWebViewReaderTheme } from "./useCustomThemeImage";
 export { contrastRatio, flattenColor, AA_CONTRAST } from "./contrast";

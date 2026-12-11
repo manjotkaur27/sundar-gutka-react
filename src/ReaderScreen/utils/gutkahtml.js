@@ -1,4 +1,5 @@
 import { Image, Platform } from "react-native";
+import { placementCss } from "@theme/reader/pictureLayout";
 import { constant } from "@common";
 import script from "./gutkaScript";
 import { PAGE_TOP_MARGIN } from "./topLayout";
@@ -26,9 +27,14 @@ const resolveBackgroundImage = (image) => {
 // reasons: CSS has no background-image-opacity, so honouring `imageOpacity` on
 // the body itself would fade the Gurbani with it; and a fixed layer stays put
 // instead of scrolling away from a long bani.
+//
+// A picture the user cropped carries a placement per orientation (see
+// pictureLayout): the portrait one by default, and the landscape one whenever
+// the screen is wider than tall — the same test the previews use.
 const backgroundImageCss = (background) => {
   const uri = resolveBackgroundImage(background.image);
   if (!uri) return "";
+  const placement = background.imagePlacement;
   return `
     body::before {
       content: "";
@@ -36,10 +42,17 @@ const backgroundImageCss = (background) => {
       top: 0; left: 0; right: 0; bottom: 0;
       background-image: url('${uri}');
       background-repeat: ${background.imageRepeat};
-      background-size: ${background.imageSize};
+      ${placement ? placementCss(placement.portrait) : `background-size: ${background.imageSize};`}
       opacity: ${background.imageOpacity};
       pointer-events: none;
       z-index: -1;
+    }${
+      placement
+        ? `
+    @media (orientation: landscape) {
+      body::before { ${placementCss(placement.landscape)} }
+    }`
+        : ""
     }`;
 };
 
@@ -298,6 +311,9 @@ const htmlTemplate = (
     }
     .right{
       text-align:right
+    }
+    .justify{
+      text-align:justify
     }
   </style>
   <script>${script(readerTheme)}</script>
