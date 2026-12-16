@@ -18,6 +18,7 @@ import {
   DASHBOARD_LAST_PUSH_KEY,
   RESTORED_TOP_BANIS_KEY,
 } from "../../services/dashboard/syncKeys";
+import { isClearingAccountData } from "../sync/accountBoundary";
 import {
   isAccountChange,
   purgeLocalUserData,
@@ -140,6 +141,15 @@ describe("purgeLocalUserData", () => {
   it("dispatches CLEAR_USER_DATA", async () => {
     await purgeLocalUserData(dispatch);
     expect(dispatch).toHaveBeenCalledWith({ type: "CLEAR_USER_DATA" });
+  });
+
+  // The sync watchers run inside the dispatch. Seen as an edit, the wipe would
+  // be queued as deleting every reminder on the account.
+  it("marks the wipe as an account boundary for exactly the length of the dispatch", async () => {
+    const seen = [];
+    await purgeLocalUserData((action) => seen.push([action.type, isClearingAccountData()]));
+    expect(seen).toEqual([["CLEAR_USER_DATA", true]]);
+    expect(isClearingAccountData()).toBe(false);
   });
 
   // Redux forgetting the reminders does not unschedule them with the OS.

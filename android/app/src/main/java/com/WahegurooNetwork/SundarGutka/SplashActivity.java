@@ -21,7 +21,16 @@ public class SplashActivity extends AppCompatActivity {
             getWindow().setNavigationBarContrastEnforced(false);
         }
 
+        // A tap on a notification the system drew (a push campaign while the
+        // app is closed or in the background) launches THIS activity, with
+        // the message in the intent's extras. The push library looks for it
+        // only on MainActivity's intent, so the extras are carried across or
+        // the notification's route is lost and the app opens on Home.
         Intent intent = new Intent(this, MainActivity.class);
+        Bundle extras = getIntent().getExtras();
+        if (extras != null) {
+            intent.putExtras(extras);
+        }
         startActivity(intent);
         finish();
     }

@@ -26,7 +26,7 @@ jest.mock("@common/localization", () => ({
         pa: "ਸਮਾਂ ਹੈ",
         fr: "Il est temps de",
         it: "È l'ora di",
-        es: "Es ora de",
+        es: "Es hora de",
       }[lang]),
   },
 }));

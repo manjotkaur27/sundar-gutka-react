@@ -22,7 +22,12 @@ const Donate = () => {
       // navigate("Seva") had nothing to resolve against. Naming the parent works
       // from both, because React Navigation already inside MainTabs simply
       // switches tab.
-      onPress={() => navigation.navigate("MainTabs", { screen: "Seva" })}
+      //
+      // `pop` sends the stack back to the existing MainTabs, as Back would.
+      // Without it, opening this from the Reader's Settings pushed a SECOND
+      // MainTabs on top: a whole extra tab navigator, with the Reader and
+      // Settings still underneath.
+      onPress={() => navigation.navigate("MainTabs", { screen: "Seva" }, { pop: true })}
     />
   );
 };

@@ -12,7 +12,7 @@ jest.mock("@common/localization", () => ({
         pa: "ਸਮਾਂ ਹੈ",
         fr: "Il est temps de",
         it: "È l'ora di",
-        es: "Es ora de",
+        es: "Es hora de",
       }[lang]),
   },
 }));
@@ -30,7 +30,7 @@ jest.mock("@common", () => ({
         pa: "ਸਮਾਂ ਹੈ",
         fr: "Il est temps de",
         it: "È l'ora di",
-        es: "Es ora de",
+        es: "Es hora de",
       }[lang]),
   },
 }));
@@ -90,7 +90,7 @@ describe("isCustomTitle", () => {
     expect(isCustomTitle({ title: "ਸਮਾਂ ਹੈ japji" })).toBe(false);
     expect(isCustomTitle({ title: "Il est temps de japji" })).toBe(false);
     expect(isCustomTitle({ title: "È l'ora di japji" })).toBe(false);
-    expect(isCustomTitle({ title: "Es ora de japji" })).toBe(false);
+    expect(isCustomTitle({ title: "Es hora de japji" })).toBe(false);
   });
 
   it("is false with no title at all", () => {

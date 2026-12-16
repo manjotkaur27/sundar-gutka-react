@@ -7,6 +7,7 @@ import { act, render } from "@testing-library/react-native";
 
 import * as actionTypes from "@common/actions/actionTypes";
 import rootReducer from "@common/reducer";
+import { clearingAccountData } from "@common/sync/accountBoundary";
 
 import useRemindersSync, { FEATURE } from "./useRemindersSync";
 
@@ -162,7 +163,7 @@ describe("useRemindersSync", () => {
     });
   });
 
-  it("reconcile applies the account's list, rescheduling once", async () => {
+  it("a later reconcile sends this device's changes and applies the account's list, rescheduling once", async () => {
     mockApi.syncReminders.mockResolvedValue({
       ok: true,
       status: 200,
@@ -175,6 +176,8 @@ describe("useRemindersSync", () => {
     });
     const store = makeStore();
     store.dispatch({ type: actionTypes.SET_REMINDER_BANIS, value: JSON.stringify([item(2)]) });
+    // Synced with this account before: the first-sync rule is past.
+    store.dispatch({ type: actionTypes.MERGE_REMINDER_SYNC_META, payload: { lastSyncedAt: 10 } });
     signIn(store);
     render(
       <Provider store={store}>
@@ -186,10 +189,11 @@ describe("useRemindersSync", () => {
     await act(async () => {
       await impl.reconcile();
     });
+    expect(mockApi.syncReminders).toHaveBeenCalledTimes(1);
     expect(mockApi.syncReminders).toHaveBeenCalledWith(
       expect.objectContaining({
         reminders: [expect.objectContaining({ baniId: 2 })],
-        lastSyncedAt: 0,
+        lastSyncedAt: 10,
       })
     );
     const list = JSON.parse(store.getState().reminderBanis);
@@ -224,9 +228,19 @@ describe("useRemindersSync", () => {
     await flush();
     const impl = mockRegister.mock.calls[mockRegister.mock.calls.length - 1][1];
 
+    // Before the first sync with the account nothing is sent one op at a time:
+    // the op hands over to the bulk sync, which decides whose copy stands.
+    expect(await impl.drain({ kind: "upsert", key: 2, payload: { time: "05:30" } })).toBe(
+      "conflict"
+    );
+    expect(mockApi.putReminder).not.toHaveBeenCalled();
+
     // The base clock is taken at SEND time, so an op queued behind another
     // still carries the server clock that other op just returned.
-    store.dispatch({ type: actionTypes.MERGE_REMINDER_SYNC_META, payload: { base: { 2: 7 } } });
+    store.dispatch({
+      type: actionTypes.MERGE_REMINDER_SYNC_META,
+      payload: { base: { 2: 7 }, lastSyncedAt: 10 },
+    });
     mockApi.putReminder.mockResolvedValueOnce({ ok: true, status: 200, data: { updatedAt: 99 } });
     expect(
       await impl.drain({ kind: "upsert", key: 2, payload: { time: "05:30", enabled: true } })
@@ -264,5 +278,203 @@ describe("useRemindersSync", () => {
     );
     await flush();
     expect(mockApi.syncReminders).not.toHaveBeenCalled();
+  });
+
+  describe("the wipe at an account boundary", () => {
+    // What purgeLocalUserData dispatches, marked the way it marks it.
+    const wipe = (store) =>
+      act(async () => {
+        clearingAccountData(() => store.dispatch({ type: actionTypes.CLEAR_USER_DATA }));
+      });
+    const signedInWithReminders = async () => {
+      const store = makeStore();
+      signIn(store);
+      render(
+        <Provider store={store}>
+          <Host />
+        </Provider>
+      );
+      await flush();
+      await act(async () => {
+        store.dispatch({
+          type: actionTypes.SET_REMINDER_BANIS,
+          value: JSON.stringify([item(2), item(21)]),
+        });
+        store.dispatch({ type: actionTypes.TOGGLE_REMINDERS, value: true });
+      });
+      expect(ops(store)).toHaveLength(3);
+      return store;
+    };
+    const reconcileNow = async () => {
+      const impl = mockRegister.mock.calls[mockRegister.mock.calls.length - 1][1];
+      await act(async () => {
+        await impl.reconcile();
+      });
+    };
+
+    it("on sign-out queues no deletions and no switch-off, and the next sign-in restores the account's copy", async () => {
+      const store = await signedInWithReminders();
+      await act(async () => {
+        store.dispatch({ type: actionTypes.CLEAR_AUTH_SESSION });
+      });
+      await wipe(store);
+
+      expect(JSON.parse(store.getState().reminderBanis)).toEqual([]);
+      expect(ops(store)).toEqual([]);
+      expect(store.getState().remindersSync.tombstones).toEqual({});
+      expect(store.getState().remindersSync.settingsUpdatedAt).toBeFalsy();
+
+      mockApi.syncReminders.mockResolvedValue({
+        ok: true,
+        status: 200,
+        data: {
+          reminders: [
+            { baniId: 2, time: "05:30", enabled: true, title: null, updatedAt: 40 },
+            { baniId: 21, time: "18:00", enabled: true, title: null, updatedAt: 41 },
+          ],
+          deletedBaniIds: [],
+          settings: { enabled: true, sound: "default", updatedAt: 42 },
+          syncedAt: 42,
+        },
+      });
+      await act(async () => {
+        signIn(store);
+      });
+      await reconcileNow();
+
+      // Nothing in the request can delete or switch off anything on the account.
+      const body = mockApi.syncReminders.mock.calls[mockApi.syncReminders.mock.calls.length - 1][0];
+      expect(body.reminders).toEqual([]);
+      expect(body.settings).toBeUndefined();
+      expect(JSON.parse(store.getState().reminderBanis).map((r) => r.key)).toEqual([2, 21]);
+      expect(store.getState().isReminders).toBe(true);
+      expect(ops(store)).toEqual([]);
+    });
+
+    // Deleting the account wipes the device before the session is cleared. The
+    // ops would otherwise sit in the persisted outbox and reach whoever signs in
+    // next.
+    it("while still signed in (account deletion) queues nothing either", async () => {
+      const store = await signedInWithReminders();
+      await wipe(store);
+      expect(ops(store)).toEqual([]);
+      expect(store.getState().remindersSync.tombstones).toEqual({});
+    });
+
+    it("leaves a real edit made after it to be recorded, for the account to claim at sign-in", async () => {
+      const store = await signedInWithReminders();
+      await act(async () => {
+        store.dispatch({ type: actionTypes.CLEAR_AUTH_SESSION });
+      });
+      await wipe(store);
+      await act(async () => {
+        store.dispatch({ type: actionTypes.SET_REMINDER_BANIS, value: JSON.stringify([item(2)]) });
+      });
+      expect(ops(store).map((o) => [o.kind, o.key])).toEqual([["upsert", 2]]);
+    });
+  });
+
+  describe("the first sync with an account, as the dashboard's restore", () => {
+    // Signed out, the reminders were switched on and the app filled in its
+    // defaults: real edits, queued and stamped.
+    const signedOutWithEdits = async () => {
+      const store = makeStore();
+      render(
+        <Provider store={store}>
+          <Host />
+        </Provider>
+      );
+      await flush();
+      await act(async () => {
+        store.dispatch({
+          type: actionTypes.SET_REMINDER_BANIS,
+          value: JSON.stringify([item(2, { time: "3:30 AM" }), item(21)]),
+        });
+        store.dispatch({ type: actionTypes.TOGGLE_REMINDERS, value: true });
+      });
+      expect(ops(store)).toHaveLength(3);
+      await act(async () => {
+        signIn(store);
+      });
+      return store;
+    };
+    const reconcileNow = async () => {
+      const impl = mockRegister.mock.calls[mockRegister.mock.calls.length - 1][1];
+      let ok;
+      await act(async () => {
+        ok = await impl.reconcile();
+      });
+      return ok;
+    };
+
+    it("takes an account that has reminders as it stands, dropping what was changed signed out", async () => {
+      const store = await signedOutWithEdits();
+      mockApi.syncReminders.mockResolvedValue({
+        ok: true,
+        status: 200,
+        data: {
+          reminders: [{ baniId: 2, time: "04:00", enabled: true, title: null, updatedAt: 40 }],
+          deletedBaniIds: [21],
+          settings: { enabled: true, sound: "waheguru", updatedAt: 41 },
+          syncedAt: 50,
+        },
+      });
+
+      expect(await reconcileNow()).toBe(true);
+
+      // One request, and it carries nothing that could change the account.
+      expect(mockApi.syncReminders).toHaveBeenCalledTimes(1);
+      expect(mockApi.syncReminders).toHaveBeenCalledWith({ reminders: [], lastSyncedAt: 0 });
+      expect(JSON.parse(store.getState().reminderBanis)).toEqual([
+        expect.objectContaining({ key: 2, time: "4:00 AM" }),
+      ]);
+      expect(store.getState().reminderSound).toBe("waheguru");
+      expect(store.getState().remindersSync).toMatchObject({
+        tombstones: {},
+        settingsUpdatedAt: 0,
+        lastSyncedAt: 50,
+      });
+      expect(ops(store)).toEqual([]);
+    });
+
+    it("gives an account that has never had reminders this device's, in a second request", async () => {
+      const store = await signedOutWithEdits();
+      mockApi.syncReminders
+        .mockResolvedValueOnce({ ok: true, status: 200, data: emptySync })
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          data: {
+            reminders: [
+              { baniId: 2, time: "03:30", enabled: true, title: null, updatedAt: 60 },
+              { baniId: 21, time: "05:30", enabled: true, title: null, updatedAt: 61 },
+            ],
+            deletedBaniIds: [],
+            settings: { enabled: true, sound: "default", updatedAt: 62 },
+            syncedAt: 62,
+          },
+        });
+
+      expect(await reconcileNow()).toBe(true);
+
+      expect(mockApi.syncReminders).toHaveBeenCalledTimes(2);
+      const sent = mockApi.syncReminders.mock.calls[1][0];
+      expect(sent.reminders.map((r) => [r.baniId, r.time])).toEqual([
+        [2, "03:30"],
+        [21, "05:30"],
+      ]);
+      expect(sent.settings).toMatchObject({ enabled: true });
+      expect(store.getState().remindersSync.lastSyncedAt).toBe(62);
+      expect(ops(store)).toEqual([]);
+    });
+
+    it("keeps everything as it was when the account cannot be read, to try again later", async () => {
+      const store = await signedOutWithEdits();
+      mockApi.syncReminders.mockResolvedValue({ ok: false, status: 0, error: "offline" });
+      expect(await reconcileNow()).toBe(false);
+      expect(mockApi.syncReminders).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(store.getState().reminderBanis).map((r) => r.key)).toEqual([2, 21]);
+      expect(ops(store)).toHaveLength(3);
+    });
   });
 });

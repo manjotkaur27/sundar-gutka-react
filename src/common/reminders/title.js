@@ -23,12 +23,22 @@ import convertToUnicode from "../utils";
 /** Every language's stock title opens with its own "Time for". */
 const STOCK_TITLE_LANGUAGES = ["en-US", "hi", "pa", "fr", "it", "es"];
 
-const stockTitlePrefixes = () =>
-  STOCK_TITLE_LANGUAGES.map((lang) =>
+/**
+ * Prefixes the app once shipped as a stock title and no longer does. Reminder
+ * titles are stored, so a reminder created under a misspelt prefix still holds
+ * it; recognising it keeps that title stock, and reminderTitle then rebuilds
+ * it with the current spelling.
+ */
+const RETIRED_STOCK_PREFIXES = ["Es ora de"];
+
+const stockTitlePrefixes = () => [
+  ...STOCK_TITLE_LANGUAGES.map((lang) =>
     typeof STRINGS.getString === "function"
       ? STRINGS.getString("time_for", lang) || STRINGS.time_for
       : STRINGS.time_for
-  ).filter(Boolean);
+  ).filter(Boolean),
+  ...RETIRED_STOCK_PREFIXES,
+];
 
 /**
  * Whether a reminder's notification title is the user's own words.
