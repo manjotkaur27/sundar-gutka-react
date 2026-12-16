@@ -76,10 +76,12 @@ jest.mock("@common/hooks/useThemedStyles", () => {
     mainSection: {},
     trackInfo: {},
     trackInfoLeft: {},
+    trackInfoName: {},
+    trackMeta: {},
+    clockMeasure: {},
     trackName: {},
     playbackControls: {},
-    playButton: {},
-    progressContainer: {},
+    transportButton: {},
     progressBar: {},
     timestamp: {},
     timestampWithColor: {},
@@ -118,6 +120,10 @@ jest.mock("@common", () => {
       AUDIO_SETTINGS: "Audio Settings",
       OPTIONS: "Options",
       please_choose_a_track: "Please choose a track for",
+      SKIP_BACK_10: "Back 10 seconds",
+      SKIP_FORWARD_10: "Forward 10 seconds",
+      PLAY: "Play",
+      PAUSE: "Pause",
       ok: "OK",
       cancel: "Cancel",
     },
@@ -164,6 +170,7 @@ jest.mock("@common/icons", () => {
     PauseIcon: (props) => <Text testID="pause-icon" {...props} />,
     ChevronDownIcon: (props) => <Text testID="chevron-down-icon" {...props} />,
     ExpandCollapseIcon: (props) => <Text testID="expand-collapse-icon" {...props} />,
+    SkipTenIcon: ({ direction, ...props }) => <Text testID={`skip-${direction}-icon`} {...props} />,
   };
 });
 
@@ -379,6 +386,17 @@ describe("AudioControlBar", () => {
     });
   });
 
+  it("labels the play/pause button with the action it will take", async () => {
+    const paused = await renderComponent(createProps({ isPlaying: false }));
+    const playButton = paused.getByTestId("play-pause-button");
+    expect(playButton.props.accessibilityLabel).toBe("Play");
+    expect(playButton.props.accessibilityRole).toBe("button");
+    paused.unmount();
+
+    const playing = await renderComponent(createProps({ isPlaying: true }));
+    expect(playing.getByTestId("play-pause-button").props.accessibilityLabel).toBe("Pause");
+  });
+
   it("calls handleSeek when slider onSlidingComplete is triggered", async () => {
     const props = createProps();
     const { getByTestId } = await renderComponent(props);
@@ -389,6 +407,101 @@ describe("AudioControlBar", () => {
     });
 
     expect(props.handleSeek).toHaveBeenCalledWith(50);
+  });
+
+  describe("back and forward ten seconds", () => {
+    const press = async (utils, testID) => {
+      await act(async () => {
+        fireEvent.press(utils.getByTestId(testID));
+      });
+    };
+
+    it("moves ten seconds either way from the current position", async () => {
+      const props = createProps({ progress: { position: 30, duration: 120 } });
+      const utils = await renderComponent(props);
+      await press(utils, "skip-forward-button");
+      expect(props.handleSeek).toHaveBeenLastCalledWith(40);
+      await press(utils, "skip-back-button");
+      expect(props.handleSeek).toHaveBeenLastCalledWith(30);
+    });
+
+    it("adds up quick taps from the position on screen, not the native one", async () => {
+      const props = createProps({ progress: { position: 30, duration: 120 } });
+      const utils = await renderComponent(props);
+      await press(utils, "skip-forward-button");
+      await press(utils, "skip-forward-button");
+      await press(utils, "skip-forward-button");
+      expect(props.handleSeek.mock.calls.map(([p]) => p)).toEqual([40, 50, 60]);
+    });
+
+    it("stops at the start and at the end of the track", async () => {
+      const props = createProps({ progress: { position: 4, duration: 120 } });
+      const utils = await renderComponent(props);
+      await press(utils, "skip-back-button");
+      expect(props.handleSeek).toHaveBeenLastCalledWith(0);
+
+      const nearEnd = createProps({ progress: { position: 115, duration: 120 } });
+      const end = await renderComponent(nearEnd);
+      await press(end, "skip-forward-button");
+      expect(nearEnd.handleSeek).toHaveBeenLastCalledWith(120);
+    });
+
+    it("moves the slider at once, before the player catches up", async () => {
+      const props = createProps({ progress: { position: 30, duration: 120 } });
+      const utils = await renderComponent(props);
+      await press(utils, "skip-forward-button");
+      expect(utils.getByTestId("slider").props.value).toBe(40);
+    });
+
+    it("is named for screen readers in the app's language", async () => {
+      const utils = await renderComponent(createProps());
+      expect(utils.getByLabelText("Back 10 seconds")).toBeTruthy();
+      expect(utils.getByLabelText("Forward 10 seconds")).toBeTruthy();
+      expect(utils.getByTestId("skip-back-button").props.accessibilityRole).toBe("button");
+    });
+
+    it("is off while audio is unavailable, like the slider", async () => {
+      const props = createProps({ isAudioEnabled: false });
+      const utils = await renderComponent(props);
+      await press(utils, "skip-forward-button");
+      await press(utils, "skip-back-button");
+      expect(props.handleSeek).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("the clock", () => {
+    it("shows the elapsed time and the track's length", async () => {
+      const utils = await renderComponent(
+        createProps({ progress: { position: 10, duration: 120 } })
+      );
+      expect(utils.getByText("0:10 / 2:00")).toBeTruthy();
+    });
+
+    it("reads h:mm:ss from an hour up", async () => {
+      const long = { ...defaultCurrentTrack, trackLengthSec: 5530 };
+      const utils = await renderComponent(
+        createProps({ currentPlaying: long, progress: { position: 3725, duration: 5530 } })
+      );
+      expect(utils.getByText("1:02:05 / 1:32:10")).toBeTruthy();
+    });
+
+    it("follows a skip at once", async () => {
+      const utils = await renderComponent(
+        createProps({ progress: { position: 30, duration: 120 } })
+      );
+      await act(async () => {
+        fireEvent.press(utils.getByTestId("skip-forward-button"));
+      });
+      expect(utils.getByText("0:40 / 2:00")).toBeTruthy();
+    });
+
+    it("keeps its width-measuring copy away from screen readers", async () => {
+      const utils = await renderComponent(createProps());
+      expect(utils.queryByText("2:00 / 2:00")).toBeNull();
+      const copy = utils.getByText("2:00 / 2:00", { includeHiddenElements: true });
+      expect(copy.props.accessibilityElementsHidden).toBe(true);
+      expect(copy.props.importantForAccessibility).toBe("no-hide-descendants");
+    });
   });
 
   it("shows a seek loading indicator and disables slider when loading track with saved progress", async () => {

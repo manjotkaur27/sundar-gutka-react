@@ -105,7 +105,6 @@ export default {
   WAKE_UP_JAP: "wake_up_jap",
   REMINDERS_WAKE_UP: "Reminders wake up jap",
   FOLDERSCREEN: "FolderScreen",
-  POTHI_READER: "PothiReader",
   MY_POTHIS: "MyPothis",
   HOME_SCREEN: "Home Screen",
   ABOUT_SCREEN: "About Screen",
@@ -309,6 +308,9 @@ export default {
   // SGPC-sourced calendar rather than computed in the app, so the header and
   // the gurpurab list can never disagree about what today is.
   NANAKSHAHI_DATE_API_URL: `${KHALIS_API_BASE}/dashboard/nanakshahi-date`,
+  // SGPC's month starts for one Nanakshahi year (append `/558`), for the
+  // Nanakshahi calendar. 404 until SGPC has published that year.
+  NANAKSHAHI_YEAR_API_URL: `${KHALIS_API_BASE}/dashboard/nanakshahi-year`,
   // Per-date activity. The additive counterpart to /dashboard/cache: rows keyed
   // (account, local day, device) that the server SUMS, so a phone and a tablet
   // used on the same day add up instead of overwriting one another.

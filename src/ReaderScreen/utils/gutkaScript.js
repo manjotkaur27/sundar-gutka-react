@@ -191,6 +191,7 @@ const scrollFunc=(e)=> {
     } else if (hasReachedEnd) {
       window.ReactNativeWebView.postMessage("scroll-elementId-null");
     }
+    reportPothiBani(topEl, Date.now() > restoreScrollUntil);
   }
 
   // ── Scroll progress — bridge message on every scroll tick, except during a
@@ -261,6 +262,31 @@ const scrollFunc=(e)=> {
   }
   scrollFunc.y = window.pageYOffset;
 }
+
+// A whole pothi read as one page: each bani is a .pothi-bani section (see
+// loadHTML). The Reader credits each bani's reading separately, so it is told
+// which bani the line at the top of the page belongs to, and — on a scroll the
+// reader made, never a position restore — whether that bani's last line is on
+// screen. Each is posted only when it changes. A single bani has no sections,
+// and nothing is posted.
+let lastPothiBaniId = null;
+let lastPothiEndVisible = null;
+const reportPothiBani = (topEl, isGenuineScroll) => {
+  const section = topEl && topEl.closest ? topEl.closest(".pothi-bani[data-bani]") : null;
+  if (!section) return;
+  const baniId = section.getAttribute("data-bani");
+  if (baniId !== lastPothiBaniId) {
+    lastPothiBaniId = baniId;
+    lastPothiEndVisible = null;
+    window.ReactNativeWebView.postMessage("pothi-bani-" + baniId);
+  }
+  if (!isGenuineScroll) return;
+  const endVisible = section.getBoundingClientRect().bottom <= window.innerHeight;
+  if (endVisible !== lastPothiEndVisible) {
+    lastPothiEndVisible = endVisible;
+    window.ReactNativeWebView.postMessage("pothi-end-" + baniId + "-" + (endVisible ? 1 : 0));
+  }
+};
 
 const getTopmostElementId=()=> {
   const viewportTop = window.pageYOffset;
@@ -523,12 +549,14 @@ const extractTukPayload = (textItem, pline, target) => {
   const gurbaniEl =
     pline ||
     (textItem &&
-      (textItem.querySelector('[data-type="gurbani"]') ||
+      (textItem.querySelector('[data-type="gurmukhi"]') ||
         textItem.querySelector(".content-item"))) ||
     textItem;
   const gurbaniText = cleanText(gurbaniEl);
   let translationText = "";
-  if (textItem) {
+  // A paragraph's translation is one merged string with no per-verse
+  // boundaries, so none of it can honestly be attributed to a single verse.
+  if (textItem && !pline) {
     const pressedSub =
       target && target.closest
         ? target.closest('[data-type="translation"], [data-type="transliteration"]')
@@ -563,14 +591,21 @@ ${listener}.addEventListener("touchstart", (e)=> {
   const target = e.target && e.target.closest ? e.target : null;
   const textItem = target ? target.closest(".text-item[id]") : null;
   if (textItem) {
-    const pline = target.closest(".pline[data-sequence]");
-    const elementId = textItem.id;
+    // In paragraph mode a Tuk is one verse of the paragraph: the pressed verse,
+    // or the paragraph's first when the press lands outside the Gurmukhi.
+    // Either way it is named by the verse's own row ID, as in line mode.
+    const pline =
+      target.closest(".pline[data-id]") || textItem.querySelector(".pline[data-id]");
+    const pressedEl = pline || textItem;
+    const elementId = pline ? pline.getAttribute("data-id") : textItem.id;
     const sequence =
-      (pline && pline.getAttribute("data-sequence")) ||
-      textItem.getAttribute("data-sequence") ||
-      "";
+      (pline ? pline.getAttribute("data-pseq") : textItem.getAttribute("data-sequence")) || "";
     const { gurbaniText, translationText } = extractTukPayload(textItem, pline, target);
-    activePressEl = textItem;
+    // Which bani the line is in, when a whole pothi is on the page; null for a
+    // single bani, where the Reader already knows.
+    const pothiSection = textItem.closest(".pothi-bani[data-bani]");
+    const baniId = pothiSection ? pothiSection.getAttribute("data-bani") : null;
+    activePressEl = pressedEl;
     pressHighlightTimer = setTimeout(() => {
       pressHighlightTimer = null;
       if (!tapMoved && !scrolledDuringTouch && activePressEl) {
@@ -581,14 +616,15 @@ ${listener}.addEventListener("touchstart", (e)=> {
       longPressTimer = null;
       if (!tapMoved && !scrolledDuringTouch) {
         longPressTriggered = true;
-        textItem.classList.add("tuk-pressing");
+        pressedEl.classList.add("tuk-pressing");
         setTimeout(() => {
-          textItem.classList.remove("tuk-pressing");
+          pressedEl.classList.remove("tuk-pressing");
         }, 450);
         window.ReactNativeWebView.postMessage(
           JSON.stringify({
             type: "tukLongPress",
             elementId,
+            baniId,
             sequence,
             tukText: gurbaniText,
             translationText,
@@ -637,12 +673,20 @@ ${listener}.addEventListener(
     const message = JSON.parse(event.data);
 
     if (message.hasOwnProperty("bookmark")) {
-      const element = document.getElementById(String(message.bookmark));
+      const bookmarkId = String(message.bookmark);
+      let element = document.getElementById(bookmarkId);
+      let scrollTarget = element;
+      // In paragraph mode a verse inside a paragraph has no element id of its
+      // own; its .pline span carries the row ID instead.
+      if (!element) {
+        scrollTarget = document.querySelector('.pline[data-id="' + bookmarkId + '"]');
+        element = scrollTarget && scrollTarget.closest(".text-item");
+      }
       if(!element){
         return;
       }
         // Manually scroll to the bookmarked element because location.hash is unreliable inside WebView HTML
-      element.scrollIntoView({
+      scrollTarget.scrollIntoView({
         behavior: "smooth",
         block: "start",
         inline: "nearest"
@@ -655,14 +699,18 @@ ${listener}.addEventListener(
     }
     if (Array.isArray(message.bookmarkedTuks)) {
       var savedSet = new Set(message.bookmarkedTuks.map(String));
+      // A paragraph is marked verse by verse, never as a whole: its own id is
+      // only its first verse's, and marking it would claim every verse in it.
       var allTuks = document.querySelectorAll(".text-item[id]");
       for (var bi = 0; bi < allTuks.length; bi += 1) {
         var el = allTuks[bi];
-        if (savedSet.has(String(el.id))) {
-          el.classList.add("tuk-bookmarked");
-        } else {
-          el.classList.remove("tuk-bookmarked");
-        }
+        var isParagraph = el.querySelector(".pline[data-id]") !== null;
+        el.classList.toggle("tuk-bookmarked", !isParagraph && savedSet.has(String(el.id)));
+      }
+      var allVerses = document.querySelectorAll(".pline[data-id]");
+      for (var vi = 0; vi < allVerses.length; vi += 1) {
+        var verse = allVerses[vi];
+        verse.classList.toggle("tuk-bookmarked", savedSet.has(verse.getAttribute("data-id")));
       }
       return;
     }

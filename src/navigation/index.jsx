@@ -29,7 +29,6 @@ import FolderScreen from "../FolderScreen";
 import HomeScreen from "../HomeScreen";
 import ManageDownloads from "../ManageDownloads";
 import MyPothisScreen from "../Pothi/MyPothisScreen";
-import PothiReaderScreen from "../Pothi/PothiReaderScreen";
 import ReaderScreen from "../ReaderScreen";
 import Settings from "../Settings";
 import ReminderOptions from "../Settings/components/reminders/ReminderOptions";
@@ -252,11 +251,6 @@ const Navigation = () => {
             options={{ headerShown: false }}
           />
           <Stack.Screen name="MyPothis" component={MyPothis} options={{ headerShown: false }} />
-          <Stack.Screen
-            name="PothiReader"
-            component={PothiReaderScreen}
-            options={{ headerShown: false }}
-          />
           <Stack.Screen
             options={{ headerShown: false }}
             name="EditBaniOrder"

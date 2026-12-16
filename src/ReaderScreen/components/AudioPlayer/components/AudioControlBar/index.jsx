@@ -20,6 +20,7 @@ import {
   PauseIcon,
   ChevronDownIcon,
   ExpandCollapseIcon,
+  SkipTenIcon,
 } from "@common/icons";
 import { handlePlayerError } from "@common/TrackPlayerUtils";
 import { STRINGS, CustomText, setToastBottomReservation, trackPlayerForm } from "@common";
@@ -38,6 +39,9 @@ import AudioSettingsModal from "../AudioSettingsModal";
 import DownloadButton from "../DownloadButton";
 import MinimizePlayer from "../MinimizePlayer";
 import ScrollViewComponent from "../ScrollViewComponent";
+
+// How far the back and forward buttons move. Their icons and labels say 10.
+const SKIP_SECONDS = 10;
 
 const AudioControlBar = ({
   isPlaying,
@@ -190,7 +194,9 @@ const AudioControlBar = ({
     const safeSeconds = sanitizePosition(seconds, 0);
     const hours = Math.floor(safeSeconds / 3600);
     const mins = Math.floor((safeSeconds % 3600) / 60);
-    const secs = Math.floor(safeSeconds % 60).toString().padStart(2, "0");
+    const secs = Math.floor(safeSeconds % 60)
+      .toString()
+      .padStart(2, "0");
     return hours > 0 ? `${hours}:${mins.toString().padStart(2, "0")}:${secs}` : `${mins}:${secs}`;
   };
 
@@ -309,12 +315,9 @@ const AudioControlBar = ({
     };
   }, []);
 
-  const handleSliderSeekComplete = async (valueArray) => {
-    const requested = Array.isArray(valueArray) ? Number(valueArray[0]) : Number(valueArray);
-    if (!Number.isFinite(requested)) {
-      return;
-    }
-
+  // The one seek path, for the slider and the skip buttons alike: the thumb and
+  // clock move at once, and the native player catches up behind them.
+  const seekToPosition = async (requested) => {
     const bounded = sanitizePosition(requested, sliderMax);
     setOptimisticSeekPosition(bounded);
 
@@ -328,6 +331,20 @@ const AudioControlBar = ({
 
     await handleSeek(bounded);
   };
+
+  const handleSliderSeekComplete = async (valueArray) => {
+    const requested = Array.isArray(valueArray) ? Number(valueArray[0]) : Number(valueArray);
+    if (!Number.isFinite(requested)) {
+      return;
+    }
+    await seekToPosition(requested);
+  };
+
+  const isSeekDisabled = !isAudioEnabled || isSeekLoading;
+
+  // From the position on screen, not the native one: that includes a skip
+  // still in flight, so three quick taps move thirty seconds, not ten.
+  const handleSkip = (seconds) => seekToPosition(safePosition + seconds);
 
   // Keep refs updated with latest values
   useEffect(() => {
@@ -790,11 +807,53 @@ const AudioControlBar = ({
               </View>
             </View>
 
+            <View style={styles.progressBar}>
+              {isSeekLoading && (
+                <View style={styles.seekLoadingOverlay} testID="seek-loading-indicator">
+                  <Spinner size="small" color={theme.c.textBrand} />
+                </View>
+              )}
+              <Slider
+                value={safePosition}
+                minimumValue={0}
+                maximumValue={sliderMax}
+                onSlidingComplete={handleSliderSeekComplete}
+                minimumTrackTintColor={sliderMinTrackColor}
+                maximumTrackTintColor={theme.c.surfaceSelected}
+                disabled={isSeekDisabled}
+                trackStyle={{
+                  height: 6,
+                  borderRadius: 3,
+                }}
+                thumbTintColor={sliderMinTrackColor}
+                thumbStyle={{
+                  width: 10,
+                  height: 10,
+                }}
+              />
+            </View>
+
+            {/* Their own row under the slider, so the slider keeps the full
+              width: beside it, three buttons left it a sliver at the largest
+              display size. */}
             <View style={styles.playbackControls}>
               <Pressable
-                style={styles.playButton}
+                style={styles.transportButton}
+                onPress={() => handleSkip(-SKIP_SECONDS)}
+                disabled={isSeekDisabled}
+                accessibilityRole="button"
+                accessibilityLabel={STRINGS.SKIP_BACK_10}
+                testID="skip-back-button"
+              >
+                <SkipTenIcon direction="back" size={28} color={theme.c.textBrand} />
+              </Pressable>
+              <Pressable
+                style={styles.transportButton}
                 onPress={handlePlayPause}
                 disabled={!isAudioEnabled || isPlayerActionLoading || isBuffering}
+                accessibilityRole="button"
+                accessibilityLabel={isPlaying ? STRINGS.PAUSE : STRINGS.PLAY}
+                testID="play-pause-button"
               >
                 {/* eslint-disable-next-line no-nested-ternary -- loading / pause / play icon states */}
                 {isPlayerActionLoading || isBuffering ? (
@@ -805,39 +864,21 @@ const AudioControlBar = ({
                     style={styles.playButtonLoadingSpinner}
                   />
                 ) : isPlaying ? (
-                  <PauseIcon size={30} color={theme.c.textBrand} />
+                  <PauseIcon size={40} color={theme.c.textBrand} />
                 ) : (
-                  <PlayIcon size={30} color={theme.c.textBrand} />
+                  <PlayIcon size={40} color={theme.c.textBrand} />
                 )}
               </Pressable>
-
-              <View style={styles.progressContainer}>
-                <View style={styles.progressBar}>
-                  {isSeekLoading && (
-                    <View style={styles.seekLoadingOverlay} testID="seek-loading-indicator">
-                      <Spinner size="small" color={theme.c.textBrand} />
-                    </View>
-                  )}
-                  <Slider
-                    value={safePosition}
-                    minimumValue={0}
-                    maximumValue={sliderMax}
-                    onSlidingComplete={handleSliderSeekComplete}
-                    minimumTrackTintColor={sliderMinTrackColor}
-                    maximumTrackTintColor={theme.c.surfaceSelected}
-                    disabled={!isAudioEnabled || isSeekLoading}
-                    trackStyle={{
-                      height: 6,
-                      borderRadius: 3,
-                    }}
-                    thumbTintColor={sliderMinTrackColor}
-                    thumbStyle={{
-                      width: 10,
-                      height: 10,
-                    }}
-                  />
-                </View>
-              </View>
+              <Pressable
+                style={styles.transportButton}
+                onPress={() => handleSkip(SKIP_SECONDS)}
+                disabled={isSeekDisabled}
+                accessibilityRole="button"
+                accessibilityLabel={STRINGS.SKIP_FORWARD_10}
+                testID="skip-forward-button"
+              >
+                <SkipTenIcon direction="forward" size={28} color={theme.c.textBrand} />
+              </Pressable>
             </View>
           </View>
         </View>

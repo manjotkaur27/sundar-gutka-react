@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { View, Pressable, StyleSheet } from "react-native";
+import { View, Pressable } from "react-native";
 import { useDispatch, useSelector } from "react-redux";
 import { Slider } from "@miblanchard/react-native-slider";
 import { useIsFocused } from "@react-navigation/native";
@@ -8,6 +8,7 @@ import { withAlpha } from "@theme/colorUtils";
 import PropTypes from "prop-types";
 import {
   useTheme,
+  useThemedStyles,
   constant,
   actions,
   trackReaderEvent,
@@ -26,27 +27,28 @@ const clampSpeed = (value) => {
   return Math.min(MAX_SPEED, Math.max(MIN_SPEED, Math.round(num)));
 };
 
-const localStyles = StyleSheet.create({
+// The play button and the preset pills are drawn smaller than a tap target and
+// reach it through hitSlop: `space.xxl` (32) plus `space.sm` (8) either side is
+// 48, `layout.touchTarget`. The presets' slop above lands in the gap between
+// the two rows, so it never takes a touch meant for the slider.
+const createStyles = (theme) => ({
   outerContainer: {
     width: "100%",
     maxWidth: 500,
-    borderRadius: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 8,
+    borderRadius: theme.radii.lg,
+    paddingHorizontal: theme.space.md,
+    paddingVertical: theme.space.sm,
+    ...theme.elevation.raised,
   },
   mainRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: theme.space.sm,
   },
   playPauseButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: theme.space.xxl,
+    height: theme.space.xxl,
+    borderRadius: theme.radii.pill,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -63,29 +65,35 @@ const localStyles = StyleSheet.create({
     height: 14,
     borderRadius: 7,
     // No shadow, and the fill comes from the theme at the call site.
+    //
+    // The dot and the filled track are the SAME white (`c.onPrimary`), but a
+    // black shadow under a 12pt dot darkened its edges enough that it read as a
+    // duller grey than the track it sits on. There is nothing for it to lift off
+    // either — the bar behind it is one solid fill.
   },
   currentValueText: {
-    fontSize: 15,
+    fontSize: theme.typography.sizes.md,
     fontWeight: "600",
-    minWidth: 28,
+    minWidth: theme.space.xl,
     textAlign: "center",
   },
   presetsRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 6,
-    marginTop: 6,
+    gap: theme.space.sm,
+    marginTop: theme.space.sm,
   },
   presetPill: {
     flex: 1,
-    paddingVertical: 4,
-    borderRadius: 10,
+    minHeight: theme.space.xxl,
+    paddingVertical: theme.space.xs,
+    borderRadius: theme.radii.md,
     alignItems: "center",
     justifyContent: "center",
   },
   presetText: {
-    fontSize: 12,
+    fontSize: theme.typography.sizes.sm,
     fontWeight: "600",
   },
 });
@@ -97,6 +105,7 @@ const AutoScrollComponent = ({
   onActivity = undefined,
 }) => {
   const { theme } = useTheme();
+  const localStyles = useThemedStyles(createStyles);
   const isFocused = useIsFocused();
   const [isPaused, togglePaused] = useState(true);
   const isAutoScroll = useSelector((state) => state.isAutoScroll);
@@ -191,14 +200,10 @@ const AutoScrollComponent = ({
 
   const barBg = theme.c.primary;
   const textColor = theme.c.onPrimary;
+  const presetSlop = { top: theme.space.sm, bottom: theme.space.sm };
 
   return (
-    <View
-      style={[
-        localStyles.outerContainer,
-        { backgroundColor: withAlpha(barBg, 0.94), shadowColor: theme.c.shadow },
-      ]}
-    >
+    <View style={[localStyles.outerContainer, { backgroundColor: withAlpha(barBg, 0.94) }]}>
       <View style={localStyles.mainRow}>
         <CustomText style={[localStyles.currentValueText, { color: textColor }]}>
           {sliderValue}
@@ -217,6 +222,11 @@ const AutoScrollComponent = ({
             }}
             onSlidingComplete={handleSlidingComplete}
             thumbStyle={localStyles.sliderThumb}
+            // The library's own prop, NOT a backgroundColor in `thumbStyle`.
+            // It renders the thumb as { backgroundColor: thumbTintColor, ...thumbStyle },
+            // so an ARRAY passed as thumbStyle spreads to { 0: ..., 1: ... } and the
+            // colour inside it is silently dropped — leaving the default #343434,
+            // which is why the dot stayed blackish grey.
             thumbTintColor={textColor}
             trackStyle={localStyles.sliderTrack}
             minimumTrackTintColor={textColor}
@@ -227,7 +237,7 @@ const AutoScrollComponent = ({
         {/* Play/Pause */}
         <Pressable
           onPress={isPaused ? handlePlay : handlePause}
-          hitSlop={8}
+          hitSlop={theme.layout.hitSlop}
           style={[
             localStyles.playPauseButton,
             { backgroundColor: withAlpha(theme.c.onPrimary, 0.16) },
@@ -246,6 +256,7 @@ const AutoScrollComponent = ({
             <Pressable
               key={preset}
               onPress={() => handleSelectPreset(preset)}
+              hitSlop={presetSlop}
               style={[
                 localStyles.presetPill,
                 {
@@ -253,7 +264,10 @@ const AutoScrollComponent = ({
                 },
               ]}
               accessibilityRole="button"
-              accessibilityLabel={`${preset}`}
+              accessibilityState={{ selected: isActive }}
+              accessibilityLabel={STRINGS.formatString(STRINGS.AUTO_SCROLL_SPEED_PRESET, {
+                speed: preset,
+              })}
             >
               <CustomText style={[localStyles.presetText, { color: isActive ? barBg : textColor }]}>
                 {preset}

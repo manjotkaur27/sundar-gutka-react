@@ -1,47 +1,25 @@
 import React, { useEffect } from "react";
-import { View, Pressable, StyleSheet } from "react-native";
+import { View } from "react-native";
 import { useDispatch, useSelector } from "react-redux";
-import { Icon } from "@rneui/themed";
 import PropTypes from "prop-types";
 import useTokens from "@common/hooks/useTokens";
 import {
   actions,
   BaniList,
-  CustomText,
   GradientDivider,
   SafeArea,
+  showConfirm,
   StatusBarComponent,
   STRINGS,
 } from "@common";
-import { ScreenHeader } from "../common/components/ui";
+import { ScreenHeader, Text } from "../common/components/ui";
 import constant from "../common/constant";
+import SavedTukRow from "./components/SavedTukRow";
 import useBookmarks from "./hooks/useBookmarks";
 
-const styles = StyleSheet.create({
-  sectionHeader: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 6,
-    fontSize: 13,
-    fontWeight: "600",
-    textTransform: "uppercase",
-    letterSpacing: 0.6,
-  },
-  tukRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  tukTextWrap: {
-    flex: 1,
-    paddingRight: 12,
-  },
-  tukText: {
-    fontSize: 18,
-  },
-});
+// A bani with no saved Tuks. One shared empty list, so the selector's answer
+// does not change identity on every render.
+const NO_TUKS = Object.freeze([]);
 
 // Migrated onto the design system. This screen hardcoded `#041126` five times
 // and repeated the same `theme.mode === "dark" ? … : …` ternary alongside each
@@ -54,7 +32,7 @@ const styles = StyleSheet.create({
 // `headerShown: false`; both are deleted.
 
 const Bookmarks = ({ navigation, route }) => {
-  const { c } = useTokens();
+  const { c, space } = useTokens();
   const { bookmarksData } = useBookmarks(route);
   const dispatch = useDispatch();
 
@@ -63,11 +41,8 @@ const Bookmarks = ({ navigation, route }) => {
   }, [navigation]);
 
   const fontFace = useSelector((state) => state.fontFace);
-  const tukBookmarks = useSelector((state) => state.tukBookmarks);
   const baniId = route?.params?.id;
-  const savedTuks = Array.isArray(tukBookmarks?.[String(baniId)])
-    ? tukBookmarks[String(baniId)]
-    : [];
+  const savedTuks = useSelector((state) => state.tukBookmarks?.[String(baniId)]) ?? NO_TUKS;
   const isBaloo = fontFace === constant.BALOO_PAAJI;
 
   const onPress = (item) => {
@@ -80,9 +55,29 @@ const Bookmarks = ({ navigation, route }) => {
     navigation.goBack();
   };
 
+  // Asks first, as removing one from the Reader does.
   const onRemoveSavedTuk = (tuk) => {
-    dispatch(actions.removeTukBookmark(baniId, tuk.elementId));
+    showConfirm({
+      title: STRINGS.TUK_BOOKMARK_REMOVE_TITLE,
+      message: tuk.tukText,
+      cancelText: STRINGS.cancel,
+      confirmText: STRINGS.delete,
+      destructive: true,
+      onConfirm: () => dispatch(actions.removeTukBookmark(baniId, tuk.elementId)),
+    });
   };
+
+  // A section's heading, above the saved Tuks and above the bookmarks.
+  const sectionHeading = (label) => (
+    <Text
+      variant="label"
+      color="textSecondary"
+      accessibilityRole="header"
+      style={{ paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.xs }}
+    >
+      {label}
+    </Text>
+  );
 
   const formattedData = bookmarksData?.map((item, index) => {
     const { gurmukhi, gurmukhiUni, tukGurmukhi, tukGurmukhiUni, shabadID } = item;
@@ -122,40 +117,29 @@ const Bookmarks = ({ navigation, route }) => {
       />
       <GradientDivider />
       <View style={{ flex: 1, backgroundColor: c.background }}>
-        {savedTuks.length > 0 && (
-          <View>
-            <CustomText style={[styles.sectionHeader, { color: c.textSecondary }]}>
-              Saved Tuks
-            </CustomText>
-            {savedTuks.map((tuk) => (
-              <Pressable
-                key={String(tuk.elementId)}
-                onPress={() => onPressSavedTuk(tuk)}
-                style={[styles.tukRow, { borderBottomColor: c.border }]}
-                accessibilityRole="button"
-                accessibilityLabel={tuk.tukText || "Saved Tuk"}
-              >
-                <View style={styles.tukTextWrap}>
-                  <CustomText numberOfLines={3} style={[styles.tukText, { color: c.textPrimary }]}>
-                    {tuk.tukText}
-                  </CustomText>
-                </View>
-                <Pressable
-                  onPress={() => onRemoveSavedTuk(tuk)}
-                  hitSlop={10}
-                  accessibilityRole="button"
-                  accessibilityLabel={STRINGS.delete || "Delete"}
-                >
-                  <Icon name="delete-outline" size={20} color={c.textSecondary} />
-                </Pressable>
-              </Pressable>
-            ))}
-            <CustomText style={[styles.sectionHeader, { color: c.textSecondary }]}>
-              {STRINGS.bookmarks}
-            </CustomText>
-          </View>
-        )}
-        <BaniList data={formattedData} onPress={onPress} />
+        <BaniList
+          data={formattedData}
+          onPress={onPress}
+          // The saved Tuks scroll with the bookmarks as the list's header, so
+          // however many there are, or however large the font, every row
+          // stays reachable.
+          ListHeaderComponent={
+            savedTuks.length > 0 ? (
+              <View>
+                {sectionHeading(STRINGS.SAVED_TUKS)}
+                {savedTuks.map((tuk) => (
+                  <SavedTukRow
+                    key={String(tuk.elementId)}
+                    tuk={tuk}
+                    onOpen={onPressSavedTuk}
+                    onRemove={onRemoveSavedTuk}
+                  />
+                ))}
+                {sectionHeading(STRINGS.bookmarks)}
+              </View>
+            ) : null
+          }
+        />
       </View>
     </SafeArea>
   );

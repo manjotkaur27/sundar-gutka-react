@@ -1,136 +1,89 @@
-import { NANAKSHAHI_MONTHS } from "../../services/dashboard/nanakshahiDate";
+import {
+  addDays,
+  getNanakshahiYear,
+  knownNanakshahiYears,
+  nanakshahiDayOf,
+} from "../../services/dashboard/nanakshahiYears";
+
+// The Dashboard calendar in Nanakshahi months. Every month is read from SGPC's
+// published dates for its own Samat (see nanakshahiYears); nothing is carried
+// over from one year to another, and a Samat SGPC has not published has no
+// months here at all.
 
 export const NANAKSHAHI_WEEKDAYS = ["ਐਤ", "ਸੋਮ", "ਮੰਗਲ", "ਬੁੱਧ", "ਵੀਰ", "ਸ਼ੁੱਕਰ", "ਸ਼ਨੀ"];
 
 const GURMUKHI_DIGITS = ["੦", "੧", "੨", "੩", "੪", "੫", "੬", "੭", "੮", "੯"];
 
-const NANAKSHAHI_EPOCH_OFFSET = 1468;
-
 export const toGurmukhiDigits = (num) =>
   String(num).replace(/\d/g, (digit) => GURMUKHI_DIGITS[Number(digit)]);
 
-const formatYMD = (date) => {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-};
-
-const monthStartGregorianDate = (nsYear, monthDef) => {
-  // Chet (Mar) through Poh (Dec) fall in nsYear + 1468; Magh (Jan) and Phagun (Feb)
-  // fall in the following Gregorian year (nsYear + 1469).
-  const gregYear =
-    monthDef.startMonth >= 3
-      ? nsYear + NANAKSHAHI_EPOCH_OFFSET
-      : nsYear + NANAKSHAHI_EPOCH_OFFSET + 1;
-  return new Date(gregYear, monthDef.startMonth - 1, monthDef.startDay);
+/** The Nanakshahi year and month (1 = Chet) of a `YYYY-MM-DD`, or null. */
+export const nanakshahiMonthOfDate = (dateStr) => {
+  const found = nanakshahiDayOf(dateStr);
+  return found ? { nsYear: found.year, nsMonth: found.month } : null;
 };
 
 /**
- * Returns the current Nanakshahi year & month (1..12) for today's local date,
- * using the same SGPC month starts as the Dashboard header.
+ * The latest known month that has begun by `dateStr`, for when the date itself
+ * is in a Samat not published yet. The earliest known month if none has.
  */
-export const getCurrentNanakshahiYM = (today = new Date()) => {
-  const localToday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const year = localToday.getFullYear();
-
-  let currentIdx = 0;
-  let currentStart = null;
-
-  NANAKSHAHI_MONTHS.forEach((m, idx) => {
-    [year - 1, year].forEach((y) => {
-      const start = new Date(y, m.startMonth - 1, m.startDay);
-      if (start <= localToday && (!currentStart || start > currentStart)) {
-        currentIdx = idx;
-        currentStart = start;
-      }
+export const latestNanakshahiMonthBy = (dateStr) => {
+  const known = knownNanakshahiYears();
+  if (known.length === 0) return null;
+  let latest = { nsYear: known[0].year, nsMonth: 1 };
+  known.forEach((data) => {
+    data.months.forEach((m) => {
+      if (m.start <= dateStr) latest = { nsYear: data.year, nsMonth: m.month };
     });
   });
+  return latest;
+};
 
-  if (!currentStart) {
-    currentIdx = 0;
-    currentStart = new Date(
-      year,
-      NANAKSHAHI_MONTHS[0].startMonth - 1,
-      NANAKSHAHI_MONTHS[0].startDay
-    );
-  }
+/** The month `delta` months from `{ nsYear, nsMonth }`. */
+export const stepNanakshahiMonth = ({ nsYear, nsMonth }, delta) => {
+  const index = nsYear * 12 + (nsMonth - 1) + delta;
+  return { nsYear: Math.floor(index / 12), nsMonth: (index % 12) + 1 };
+};
 
-  const monthDef = NANAKSHAHI_MONTHS[currentIdx];
-  const gregStartYear = currentStart.getFullYear();
-  const nsYear =
-    monthDef.startMonth >= 3
-      ? gregStartYear - NANAKSHAHI_EPOCH_OFFSET
-      : gregStartYear - NANAKSHAHI_EPOCH_OFFSET - 1;
-
-  return {
-    nsYear,
-    nsMonth: currentIdx + 1,
-  };
+/** First and last `YYYY-MM-DD` of a month, or null if its Samat is not known. */
+export const nanakshahiMonthRange = (nsYear, nsMonth) => {
+  const m = getNanakshahiYear(nsYear)?.months[nsMonth - 1];
+  return m ? { start: m.start, end: addDays(m.start, m.days - 1) } : null;
 };
 
 /**
- * Builds the full Nanakshahi month metadata + day entries aligned with the
- * SGPC-sourced calendar used in the Dashboard header. Each day maps back to
- * its local Gregorian Date (`YYYY-MM-DD`) so reading activity and day-tap
- * modals line up with the SQLite activity table.
+ * One Nanakshahi month: its Gurmukhi name and year, and each day mapped back
+ * to its local Gregorian `YYYY-MM-DD`, so reading activity and day-tap modals
+ * line up with the SQLite activity table. Null if its Samat is not known.
  */
 export const getNanakshahiMonthInfo = (nsYear, nsMonth) => {
-  const monthIdx = nsMonth - 1;
-  const monthDef = NANAKSHAHI_MONTHS[monthIdx];
-  if (!monthDef) {
-    return {
-      nsYear,
-      nsMonth,
-      monthGurmukhi: "",
-      yearGurmukhi: toGurmukhiDigits(nsYear),
-      days: [],
-      gregorianMonths: [],
-    };
-  }
-
-  const startDate = monthStartGregorianDate(nsYear, monthDef);
-  const nextIdx = (monthIdx + 1) % NANAKSHAHI_MONTHS.length;
-  const nextNsYear = monthIdx === NANAKSHAHI_MONTHS.length - 1 ? nsYear + 1 : nsYear;
-  const endExclusive = monthStartGregorianDate(nextNsYear, NANAKSHAHI_MONTHS[nextIdx]);
+  const month = getNanakshahiYear(nsYear)?.months[nsMonth - 1];
+  if (!month) return null;
 
   const days = [];
-  const gregorianMonthSet = new Map();
-
-  for (let offset = 0; offset < 32; offset += 1) {
-    const localDate = new Date(
-      startDate.getFullYear(),
-      startDate.getMonth(),
-      startDate.getDate() + offset
-    );
-    if (localDate >= endExclusive) break;
-
-    const nsDay = offset + 1;
-    const dateStr = formatYMD(localDate);
-    const ymKey = `${localDate.getFullYear()}-${localDate.getMonth() + 1}`;
-    if (!gregorianMonthSet.has(ymKey)) {
-      gregorianMonthSet.set(ymKey, {
-        year: localDate.getFullYear(),
-        month: localDate.getMonth() + 1,
-      });
-    }
-
+  const gregorianMonths = new Map();
+  for (let offset = 0; offset < month.days; offset += 1) {
+    const dateStr = addDays(month.start, offset);
+    const [y, m, d] = dateStr.split("-").map(Number);
+    const ymKey = `${y}-${m}`;
+    if (!gregorianMonths.has(ymKey)) gregorianMonths.set(ymKey, { year: y, month: m });
+    const date = new Date(y, m - 1, d);
     days.push({
-      nsDay,
-      gurmukhiDay: toGurmukhiDigits(nsDay),
-      date: localDate,
+      nsDay: offset + 1,
+      gurmukhiDay: toGurmukhiDigits(offset + 1),
+      date,
       dateStr,
-      dow: localDate.getDay(), // 0=Sun..6=Sat
+      dow: date.getDay(), // 0=Sun..6=Sat
     });
   }
 
   return {
     nsYear,
     nsMonth,
-    monthGurmukhi: monthDef.gurmukhi,
+    monthGurmukhi: month.name.pa,
     yearGurmukhi: toGurmukhiDigits(nsYear),
     days,
-    gregorianMonths: Array.from(gregorianMonthSet.values()),
+    gregorianMonths: Array.from(gregorianMonths.values()),
   };
 };
 

@@ -29,6 +29,8 @@ export const SET_BOOKMARK_POSITION = "SET_BOOKMARK_POSITION";
 export const SET_BOOKMARK_SEQUENCE_STRING = "SET_BOOKMARK_SEQUENCE_STRING";
 export const ADD_TUK_BOOKMARK = "ADD_TUK_BOOKMARK";
 export const REMOVE_TUK_BOOKMARK = "REMOVE_TUK_BOOKMARK";
+// The account's saved Tuks replacing this device's, after a sync.
+export const SET_TUK_BOOKMARKS = "SET_TUK_BOOKMARKS";
 export const TOGGLE_REMINDERS = "TOGGLE_REMINDERS";
 export const SET_REMINDER_BANIS = "SET_REMINDER_BANIS";
 export const SET_REMINDER_SOUND = "SET_REMINDER_SOUND";
@@ -169,3 +171,6 @@ export const SET_REMOTE_THEMES = "SET_REMOTE_THEMES";
 
 // Settings sync bookkeeping: per-key clocks and server bases.
 export const MERGE_SETTINGS_SYNC_META = "MERGE_SETTINGS_SYNC_META";
+
+// Saved Tuk sync bookkeeping: per-verse clocks, tombstones, server bases.
+export const MERGE_TUK_BOOKMARKS_SYNC_META = "MERGE_TUK_BOOKMARKS_SYNC_META";

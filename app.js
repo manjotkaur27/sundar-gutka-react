@@ -49,6 +49,7 @@ import useRemindersSync from "./src/services/reminders/useRemindersSync";
 import useSettingsSync from "./src/services/settings/useSettingsSync";
 import useSyncOutbox from "./src/services/sync/useSyncOutbox";
 import useRemoteThemesSync from "./src/services/themes/useRemoteThemesSync";
+import useTukBookmarksSync from "./src/services/tukBookmarks/useTukBookmarksSync";
 
 const { store, persistor } = createStore();
 
@@ -92,12 +93,14 @@ const GlobalServices = () => {
   // screen both the push and the restore only existed while it was mounted, so
   // signing in anywhere else never got the account's data up or down.
   useDashboardSync();
-  // Account data that syncs per row — pothis and reminders — through the
-  // persisted outbox. Mounted here for the same reason as the dashboard: a
-  // change made on any screen goes up whether or not that screen stays open.
-  // The features register with the sync registry; the outbox drains them.
+  // Account data that syncs per row — pothis, reminders and saved Tuks —
+  // through the persisted outbox. Mounted here for the same reason as the
+  // dashboard: a change made on any screen goes up whether or not that screen
+  // stays open. The features register with the sync registry; the outbox
+  // drains them.
   usePothiSync();
   useRemindersSync();
+  useTukBookmarksSync();
   // The person's preferences, per key, through the same outbox and the same
   // sync moments as reminders.
   useSettingsSync();

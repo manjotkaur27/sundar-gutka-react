@@ -210,14 +210,23 @@ const useRemindersSync = () => {
       sound: s.reminderSound,
     });
     let previous = snapshotOf(store.getState());
+    let previousRecord = store.getState().remindersSync;
     return store.subscribe(() => {
-      const next = snapshotOf(store.getState());
+      const state = store.getState();
+      const next = snapshotOf(state);
+      const recordReplaced = state.remindersSync !== previousRecord;
+      previousRecord = state.remindersSync;
       const listChanged = next.list !== previous.list;
       const settingsChanged = next.enabled !== previous.enabled || next.sound !== previous.sound;
       if (!listChanged && !settingsChanged) return;
       const before = previous;
       previous = next;
-      if (applyingRef.current) return;
+      // The reminders and their sync record changing in ONE dispatch is the
+      // person's data being reset at an account switch (CLEAR_USER_DATA): the
+      // reminders that left, and the switches going back to their defaults,
+      // belong to the outgoing account and must not reach the incoming one as
+      // deletions or a settings change. An edit never touches the record.
+      if (applyingRef.current || recordReplaced) return;
 
       const now = Date.now();
       if (listChanged) {

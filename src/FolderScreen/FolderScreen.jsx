@@ -5,7 +5,7 @@ import { Icon } from "@rneui/themed";
 import PropTypes from "prop-types";
 import useBaniTitle from "@common/hooks/useBaniTitle";
 import useTokens from "@common/hooks/useTokens";
-import { PlusIcon } from "@common/icons";
+import { PlusIcon, ReadIcon } from "@common/icons";
 import { baniItems, isDefaultPothi } from "@common/pothi/model";
 import { resolveBanis } from "@common/pothi/selectors";
 import {
@@ -189,6 +189,26 @@ const FolderScreen = ({ navigation, route }) => {
     });
   };
 
+  // Read Pothi: every bani of the pothi in the Reader as one continuous page,
+  // in the pothi's own order, so reading never stops to open the next bani.
+  const readPothi = () => {
+    dispatch(actions.toggleAudio(false));
+    navigate(constant.READER, {
+      key: `Reader-pothi-${pothiId}`,
+      params: {
+        pothi: {
+          id: pothiId,
+          title,
+          banis: rows.map((bani) => ({
+            id: bani.id,
+            title: bani.gurmukhi,
+            titleUni: bani.gurmukhiUni,
+          })),
+        },
+      },
+    });
+  };
+
   // Selecting → a delete button carrying the count, exactly as ManageDownloads
   // does. Otherwise the overflow, and only for a pothi the user owns.
   const headerAction = () => {
@@ -280,7 +300,25 @@ const FolderScreen = ({ navigation, route }) => {
         ) : null}
       </View>
     ) : (
-      <BaniList data={rows} onPress={onPress} showAudio />
+      <>
+        {/* Read Pothi sits above the list, outside the overflow, as the screen's
+            main way in. Only for a user's pothi: the whole-pothi page saves its
+            reading position under the pothi's id, which a bundled folder lacks.
+            `secondary` with the icon in `accent`, the colour the variant gives
+            its own label, so both come from the theme in light and dark. */}
+        {pothi ? (
+          <View style={{ paddingHorizontal: layout.screenGutter, paddingVertical: space.sm }}>
+            <Button
+              title={STRINGS.READ_POTHI}
+              variant="secondary"
+              fullWidth
+              icon={<ReadIcon size={layout.icon.sm} color={c.accent} />}
+              onPress={readPothi}
+            />
+          </View>
+        ) : null}
+        <BaniList data={rows} onPress={onPress} showAudio />
+      </>
     );
 
   return (

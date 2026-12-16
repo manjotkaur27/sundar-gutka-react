@@ -234,6 +234,29 @@ export const createDiv = (
   `;
 };
 
+const escapeHtml = (text) =>
+  String(text ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+// A whole pothi on one page (Read Pothi): each bani opens a section of its own,
+// headed with its name, so the reader can see where one bani ends and the next
+// begins. The section is also how the page tells which bani a line is in (see
+// gutkaScript). The name is the Unicode one, set in the Baloo face the page
+// always loads, so it reads correctly whichever bani font is chosen. Sized as a
+// level-1 heading, so it follows the font-size setting with the text.
+const pothiSectionStart = (item, closesPrevious, fontSize, readerTheme) =>
+  `${closesPrevious ? "</section>" : ""}<section class="pothi-bani" data-bani="${escapeHtml(
+    item.pothiBaniId
+  )}"><h2 class="pothi-bani-heading" style="font-size: ${fontSizeForReader(
+    fontSize,
+    1,
+    false,
+    readerTheme.typography.fontScale
+  )}px;">${escapeHtml(item.pothiBaniTitle)}</h2>`;
+
 export const loadHTML = (
   shabad,
   isTransliteration,
@@ -261,7 +284,10 @@ export const loadHTML = (
       return HAS_VERSE_END_MARKER.test(plain);
     };
 
-    const content = shabad
+    // Whether a pothi bani's section is open and has to be closed — by the next
+    // bani's start, or at the end of the page.
+    let pothiSectionOpen = false;
+    const rows = shabad
       .map((item, index) => {
         const nextItem = shabad[index + 1];
         const isPauriEnd =
@@ -281,7 +307,12 @@ export const loadHTML = (
           ? ` data-sequences='|${item.sequences.join("|")}|'`
           : "";
         const sequenceData = ` data-sequence='${paragraphId}'`;
-        let contentHtml = `<div id="${item.id}" class='text-item${
+        let contentHtml = "";
+        if (item.pothiBaniStart) {
+          contentHtml += pothiSectionStart(item, pothiSectionOpen, fontSize, readerTheme);
+          pothiSectionOpen = true;
+        }
+        contentHtml += `<div id="${item.id}" class='text-item${
           isPauriEnd ? " pauri-end" : ""
         }'${sequenceData}${sequencesData}>`;
         contentHtml += createDiv(
@@ -361,6 +392,7 @@ export const loadHTML = (
         return contentHtml;
       })
       .join("");
+    const content = pothiSectionOpen ? `${rows}</section>` : rows;
     const htmlContent = htmlTemplate(backColor, fontFace, content, readerTheme, pageTopMargin);
     return htmlContent;
   } catch (error) {

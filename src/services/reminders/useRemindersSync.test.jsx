@@ -255,6 +255,34 @@ describe("useRemindersSync", () => {
     expect(store.getState().remindersSync.settingsBase).toBe(5);
   });
 
+  it("does not send the outgoing account's reminders to the next one", async () => {
+    const store = makeStore();
+    signIn(store);
+    render(
+      <Provider store={store}>
+        <Host />
+      </Provider>
+    );
+    await flush();
+    await act(async () => {
+      store.dispatch({ type: actionTypes.SET_REMINDER_BANIS, value: JSON.stringify([item(2)]) });
+      store.dispatch({ type: actionTypes.TOGGLE_REMINDERS, value: true });
+    });
+    await act(async () => {
+      store.dispatch({ type: actionTypes.CLEAR_USER_DATA });
+    });
+    // No deletion of the next account's reminder for the same bani, and no
+    // switching its reminders off.
+    expect(ops(store)).toEqual([]);
+    expect(store.getState().remindersSync.tombstones).toEqual({});
+
+    // The watcher is still live for the next account's own edits.
+    await act(async () => {
+      store.dispatch({ type: actionTypes.SET_REMINDER_BANIS, value: JSON.stringify([item(21)]) });
+    });
+    expect(ops(store).map((o) => [o.kind, o.key])).toEqual([["upsert", 21]]);
+  });
+
   it("does nothing while signed out", async () => {
     const store = makeStore();
     render(

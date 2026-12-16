@@ -381,3 +381,45 @@ describe("loadHTML page top margin", () => {
     expect(out).not.toContain("margin-top:50px;");
   });
 });
+
+describe("a pothi read whole", () => {
+  const POTHI = [
+    { ...SHABAD[0], id: "11", pothiBaniStart: true, pothiBaniId: "4", pothiBaniTitle: "ਜਪੁ <ਜੀ>" },
+    { ...SHABAD[1], id: "12" },
+    { ...SHABAD[1], id: "21", pothiBaniStart: true, pothiBaniId: "9", pothiBaniTitle: "ਰਹਰਾਸਿ" },
+  ];
+  const page = (shabad) =>
+    loadHTML(shabad, false, "SMALL", "GurbaniAkharTrue", false, false, false, light, false);
+  const body = (out) => out.slice(out.indexOf("<body"));
+
+  it("puts each bani's lines in a section of its own, headed with its name", () => {
+    const out = body(page(POTHI));
+    const sections = out.match(/<section class="pothi-bani" data-bani="\d+">/g);
+    expect(sections).toEqual([
+      '<section class="pothi-bani" data-bani="4">',
+      '<section class="pothi-bani" data-bani="9">',
+    ]);
+    // Bani 4 holds lines 11 and 12 and is closed before bani 9 opens.
+    const first = out.slice(out.indexOf('data-bani="4"'), out.indexOf('data-bani="9"'));
+    expect(first).toContain('id="11"');
+    expect(first).toContain('id="12"');
+    expect(first).not.toContain('id="21"');
+    expect(first.trimEnd().endsWith('</section><section class="pothi-bani"')).toBe(true);
+    // The last section is closed at the end of the page.
+    expect((out.match(/<section /g) || []).length).toBe((out.match(/<\/section>/g) || []).length);
+  });
+
+  it("escapes the bani name and sizes the heading with the font-size setting", () => {
+    const out = body(page(POTHI));
+    expect(out).toContain("ਜਪੁ &lt;ਜੀ&gt;</h2>");
+    expect(out).not.toContain("<ਜੀ>");
+    const size = fontSizeForReader("SMALL", 1, false, light.typography.fontScale);
+    expect(out).toContain(`<h2 class="pothi-bani-heading" style="font-size: ${size}px;">`);
+  });
+
+  it("adds no sections or headings to a single bani", () => {
+    const out = body(page(SHABAD));
+    expect(out).not.toContain("<section");
+    expect(out).not.toContain("pothi-bani-heading");
+  });
+});

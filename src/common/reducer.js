@@ -5,6 +5,7 @@ import * as pothiModel from "./pothi/model";
 import { emptyRemindersSync } from "./reminders/syncModel";
 import { emptySettingsSync } from "./settings/syncModel";
 import * as outbox from "./sync/outboxModel";
+import { emptyTukBookmarksSync } from "./tukBookmarks/syncModel";
 
 const createReducer =
   (initialState, handlers) =>
@@ -201,10 +202,36 @@ const tukBookmarks = (state = {}, action) => {
       }
       return { ...state, [key]: next };
     }
+    case actionTypes.SET_TUK_BOOKMARKS:
+      return action.payload && typeof action.payload === "object" ? action.payload : state;
     default:
       return state;
   }
 };
+
+// Per-verse sync clocks, tombstones and server bases for the saved Tuks — see
+// tukBookmarks/syncModel. Persisted, and reset with the Tuks themselves on an
+// account switch (USER_DATA_SLICES).
+const tukBookmarksSync = createReducer(emptyTukBookmarksSync(), {
+  [actionTypes.MERGE_TUK_BOOKMARKS_SYNC_META]: (state, action) => {
+    const p = action.payload || {};
+    if (p.replace) return { ...emptyTukBookmarksSync(), ...p.replace };
+    const clocks = { ...state.clocks, ...(p.clocks || {}) };
+    const tombstones = { ...state.tombstones, ...(p.tombstones || {}) };
+    const base = { ...state.base, ...(p.base || {}) };
+    (p.removeTombstones || []).forEach((id) => delete tombstones[id]);
+    (p.removeClocks || []).forEach((id) => {
+      delete clocks[id];
+      delete base[id];
+    });
+    return {
+      clocks,
+      tombstones,
+      base,
+      lastSyncedAt: p.lastSyncedAt ?? state.lastSyncedAt,
+    };
+  },
+});
 
 const isReminders = createReducer(false, {
   [actionTypes.TOGGLE_REMINDERS]: (state, action) => action.value,
@@ -969,6 +996,7 @@ const appReducer = combineReducers({
   bookmarkPosition,
   bookmarkSequenceString,
   tukBookmarks,
+  tukBookmarksSync,
   isReminders,
   reminderBanis,
   reminderSound,
@@ -1021,12 +1049,16 @@ const USER_DATA_SLICES = [
   "todaysNitnem",
   "bookmarkPosition",
   "bookmarkSequenceString",
+  // The lines a user saved, synced to their account like their pothis.
+  "tukBookmarks",
   "isReminders",
   "reminderBanis",
   "reminderSound",
-  // The clocks that go with the reminders, and every change of the outgoing
-  // account still waiting to be sent — neither may reach the next account.
+  // The clocks that go with the reminders and the saved Tuks, and every change
+  // of the outgoing account still waiting to be sent — none may reach the next
+  // account.
   "remindersSync",
+  "tukBookmarksSync",
   "settingsSync",
   "syncOutbox",
 ];

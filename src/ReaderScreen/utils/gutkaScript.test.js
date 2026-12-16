@@ -37,13 +37,13 @@ const LINE_MODE_HTML = `
 `;
 
 // Mirrors paragraph mode: verses merged into one .text-item, each verse
-// wrapped by db.js in a .pline span carrying its sequence.
+// wrapped by db.js in a .pline span carrying its sequence and its row ID.
 const PARAGRAPH_MODE_HTML = `
   <div id="201" class="text-item" data-sequence="1" data-sequences="|1|2|3|">
     <div class="content-item gurmukhi left" data-type="gurmukhi" style="--fs: 32.4px; font-size: var(--fs);">
-      <span class="pline" data-pseq="1">verse one</span>
-      <span class="pline" data-pseq="2">verse two</span>
-      <span class="pline" data-pseq="3">verse three</span>
+      <span class="pline" data-pseq="1" data-id="201">verse one</span>
+      <span class="pline" data-pseq="2" data-id="202">verse two</span>
+      <span class="pline" data-pseq="3" data-id="203">verse three</span>
     </div>
     <div class="content-item transliteration left" data-type="transliteration" style="--fs: 25.92px; font-size: var(--fs);">translit paragraph</div>
   </div>
@@ -383,5 +383,262 @@ describe("edge arrival", () => {
     send({ action: "scrollToPosition", elementId: "101" });
     scrollTo(1000);
     expect(bars()).not.toContain("edge");
+  });
+});
+
+// A pothi read whole is one page with a section per bani. The page tells the
+// Reader which bani the top line is in, and whether that bani's last line is on
+// screen, so each bani is credited as the reader passes through it.
+describe("pothi read whole", () => {
+  // Document layout, in page pixels, for a 1000px viewport:
+  // bani 1 spans 0–1500 (lines 401 and 402), bani 2 spans 1500–3000 (line 501).
+  const POTHI_HTML = `
+    <section class="pothi-bani" data-bani="1" data-top="0" data-height="1500">
+      <div id="401" class="text-item" data-sequence="1" data-top="0" data-height="750"></div>
+      <div id="402" class="text-item" data-sequence="2" data-top="750" data-height="750"></div>
+    </section>
+    <section class="pothi-bani" data-bani="2" data-top="1500" data-height="1500">
+      <div id="501" class="text-item" data-sequence="1" data-top="1500" data-height="1500"></div>
+    </section>
+  `;
+  const realRect = Element.prototype.getBoundingClientRect;
+  const scrollTo = (y) => {
+    Object.defineProperty(window, "scrollY", { value: y, configurable: true });
+    Object.defineProperty(window, "pageYOffset", { value: y, configurable: true });
+    window.onscroll();
+  };
+  const pothiMessages = () =>
+    window.ReactNativeWebView.postMessage.mock.calls
+      .map(([m]) => m)
+      .filter((m) => m.startsWith("pothi-"));
+
+  beforeEach(() => {
+    Element.prototype.getBoundingClientRect = function layoutStub() {
+      const top = Number(this.getAttribute("data-top") || 0) - window.scrollY;
+      const height = Number(this.getAttribute("data-height") || 0);
+      return { top, bottom: top + height, height, left: 0, right: 0, width: 0 };
+    };
+    Object.defineProperty(document.documentElement, "scrollHeight", {
+      value: 3000,
+      configurable: true,
+    });
+    Object.defineProperty(window, "innerHeight", { value: 1000, configurable: true });
+    document.body.innerHTML = POTHI_HTML;
+    send({ autoScroll: 0 });
+    // Each test's fake clock starts from the real time, so a restore window an
+    // earlier test opened can still be running; a minute is past any of them.
+    jest.advanceTimersByTime(60 * 1000);
+    // Every test starts in bani 2, so what it reports does not depend on
+    // where the test before it stopped.
+    scrollTo(1500);
+    window.ReactNativeWebView.postMessage.mockClear();
+  });
+
+  afterEach(() => {
+    Element.prototype.getBoundingClientRect = realRect;
+    scrollTo(0);
+  });
+
+  it("reports the bani the top line is in, once each time it changes", () => {
+    scrollTo(0);
+    scrollTo(750);
+    scrollTo(1500);
+    expect(pothiMessages().filter((m) => m.startsWith("pothi-bani-"))).toEqual([
+      "pothi-bani-1",
+      "pothi-bani-2",
+    ]);
+  });
+
+  it("reports when the reader brings a bani's last line on screen, and when it leaves", () => {
+    scrollTo(0);
+    scrollTo(600);
+    scrollTo(650);
+    scrollTo(100);
+    expect(pothiMessages()).toEqual([
+      "pothi-bani-1",
+      "pothi-end-1-0",
+      "pothi-end-1-1",
+      "pothi-end-1-0",
+    ]);
+  });
+
+  it("does not count a position restore as reaching a bani's end", () => {
+    send({ action: "scrollToPosition", elementId: "402" });
+    scrollTo(600);
+    expect(pothiMessages()).toEqual(["pothi-bani-1"]);
+
+    jest.advanceTimersByTime(1000);
+    scrollTo(610);
+    expect(pothiMessages()).toEqual(["pothi-bani-1", "pothi-end-1-1"]);
+  });
+
+  it("reports nothing for a single bani, which has no sections", () => {
+    document.body.innerHTML = LINE_MODE_HTML;
+    scrollTo(0);
+    scrollTo(10);
+    expect(pothiMessages()).toEqual([]);
+  });
+});
+
+describe("Tuk long-press", () => {
+  const touch = (type, target, x = 0, y = 0) => {
+    const event = new window.Event(type, { bubbles: true });
+    event.touches = type === "touchend" ? [] : [{ clientX: x, clientY: y }];
+    target.dispatchEvent(event);
+  };
+
+  const tukMessages = () =>
+    window.ReactNativeWebView.postMessage.mock.calls
+      .map(([m]) => m)
+      .filter((m) => m.startsWith("{"))
+      .map((m) => JSON.parse(m))
+      .filter((m) => m.type === "tukLongPress");
+
+  beforeEach(() => {
+    window.ReactNativeWebView.postMessage.mockClear();
+  });
+
+  it("sends the pressed line's Gurmukhi after half a second", () => {
+    const translation = document.getElementById("101").querySelector('[data-type="translation"]');
+    touch("touchstart", translation);
+    jest.advanceTimersByTime(499);
+    expect(tukMessages()).toHaveLength(0);
+
+    jest.advanceTimersByTime(1);
+    expect(tukMessages()).toEqual([
+      {
+        type: "tukLongPress",
+        elementId: "101",
+        baniId: null,
+        sequence: "1",
+        tukText: "verse one",
+        translationText: "punjabi translation one",
+      },
+    ]);
+  });
+
+  it("takes the Gurmukhi by its data-type, not by being the first line", () => {
+    document.body.innerHTML = `
+      <div id="301" class="text-item" data-sequence="4">
+        <div class="content-item transliteration" data-type="transliteration">translit first</div>
+        <div class="content-item gurmukhi" data-type="gurmukhi">the gurbani</div>
+      </div>`;
+    touch("touchstart", document.getElementById("301"));
+    jest.advanceTimersByTime(500);
+    expect(tukMessages()[0].tukText).toBe("the gurbani");
+  });
+
+  it("names the bani a line belongs to when a pothi is read whole", () => {
+    document.body.innerHTML = `
+      <section class="pothi-bani" data-bani="2">
+        <div id="401" class="text-item" data-sequence="1">
+          <div class="content-item gurmukhi" data-type="gurmukhi">pothi line</div>
+        </div>
+      </section>`;
+    touch("touchstart", document.getElementById("401"));
+    jest.advanceTimersByTime(500);
+    expect(tukMessages()[0]).toMatchObject({ elementId: "401", baniId: "2" });
+  });
+
+  it("does not fire when the finger moves (a scroll, not a press)", () => {
+    const line = document.getElementById("101").querySelector('[data-type="gurmukhi"]');
+    touch("touchstart", line, 0, 0);
+    touch("touchmove", line, 0, 40);
+    jest.advanceTimersByTime(1000);
+    expect(tukMessages()).toHaveLength(0);
+  });
+
+  it("does not fire when the finger lifts early", () => {
+    const line = document.getElementById("101").querySelector('[data-type="gurmukhi"]');
+    touch("touchstart", line);
+    jest.advanceTimersByTime(300);
+    touch("touchend", line);
+    jest.advanceTimersByTime(1000);
+    expect(tukMessages()).toHaveLength(0);
+  });
+
+  it("does not toggle the bars when a long-press lifts", () => {
+    const line = document.getElementById("101").querySelector('[data-type="gurmukhi"]');
+    touch("touchstart", line);
+    jest.advanceTimersByTime(600);
+    touch("touchend", line);
+    expect(window.ReactNativeWebView.postMessage).not.toHaveBeenCalledWith("toggle");
+  });
+
+  it("marks exactly the saved Tuks the Reader sends", () => {
+    send({ bookmarkedTuks: [102] });
+    expect(document.getElementById("101").classList).not.toContain("tuk-bookmarked");
+    expect(document.getElementById("102").classList).toContain("tuk-bookmarked");
+
+    send({ bookmarkedTuks: ["101"] });
+    expect(document.getElementById("101").classList).toContain("tuk-bookmarked");
+    expect(document.getElementById("102").classList).not.toContain("tuk-bookmarked");
+
+    send({ bookmarkedTuks: [] });
+    expect(document.querySelectorAll(".tuk-bookmarked")).toHaveLength(0);
+  });
+
+  describe("in paragraph mode", () => {
+    beforeEach(() => {
+      document.body.innerHTML = PARAGRAPH_MODE_HTML;
+    });
+
+    const verse = (id) => document.querySelector(`.pline[data-id="${id}"]`);
+
+    it("names the pressed verse by its own row ID, the id it has in line mode", () => {
+      touch("touchstart", verse(202));
+      jest.advanceTimersByTime(500);
+      expect(tukMessages()).toEqual([
+        {
+          type: "tukLongPress",
+          elementId: "202",
+          baniId: null,
+          sequence: "2",
+          tukText: "verse two",
+          translationText: "",
+        },
+      ]);
+    });
+
+    it("takes the paragraph's first verse when the press lands outside the Gurmukhi", () => {
+      touch("touchstart", document.querySelector('[data-type="transliteration"]'));
+      jest.advanceTimersByTime(500);
+      expect(tukMessages()[0]).toMatchObject({
+        elementId: "201",
+        sequence: "1",
+        tukText: "verse one",
+        translationText: "",
+      });
+    });
+
+    it("highlights the pressed verse, not the whole paragraph", () => {
+      touch("touchstart", verse(203));
+      jest.advanceTimersByTime(200);
+      expect(verse(203).classList).toContain("tuk-pressing");
+      expect(document.getElementById("201").classList).not.toContain("tuk-pressing");
+    });
+
+    it("marks saved verses one by one and never the paragraph itself", () => {
+      send({ bookmarkedTuks: ["201", 203] });
+      expect(verse(201).classList).toContain("tuk-bookmarked");
+      expect(verse(202).classList).not.toContain("tuk-bookmarked");
+      expect(verse(203).classList).toContain("tuk-bookmarked");
+      expect(document.getElementById("201").classList).not.toContain("tuk-bookmarked");
+
+      send({ bookmarkedTuks: [] });
+      expect(document.querySelectorAll(".tuk-bookmarked")).toHaveLength(0);
+    });
+
+    it("jumps to a verse inside a paragraph and reports the paragraph's sequences", () => {
+      window.ReactNativeWebView.postMessage.mockClear();
+      send({ bookmark: 202 });
+      expect(scrolledTo).toEqual([verse(202)]);
+      expect(window.ReactNativeWebView.postMessage).toHaveBeenCalledWith("sequenceString-1");
+    });
+
+    it("ignores a bookmark that is on neither a line nor a verse", () => {
+      send({ bookmark: 999 });
+      expect(scrolledTo).toEqual([]);
+    });
   });
 });

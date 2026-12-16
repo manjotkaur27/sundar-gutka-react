@@ -1,24 +1,27 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSelector } from "react-redux";
-import { logError, logMessage } from "@common";
+import { convertToUnicode, logError, logMessage } from "@common";
 import { getShabadFromID } from "@database";
 
-// Every bani in a pothi, fetched and concatenated into ONE row array.
+// Every bani in a pothi, fetched and concatenated into ONE row array, for Read
+// Pothi in the Reader.
 //
-// This is what makes "Open Pothi" a continuous read rather than a stack of
-// readers: `loadHTML` already turns a row array into the reader's page, so a
-// pothi is just a longer array. Nothing about the rendering pipeline, the
-// theme, vishraam, larivaar or the translation toggles has to know a pothi
-// exists.
+// This is what makes a pothi a continuous read rather than a stack of readers:
+// `loadHTML` already turns a row array into the reader's page, so a pothi is
+// just a longer array. Nothing about the rendering pipeline, the theme,
+// vishraam, larivaar or the translation toggles has to know a pothi exists.
 //
-// Each bani's first row is tagged `pothiBaniStart` so the page can rule a
-// divider between them; without it the banis run together with no seam and the
-// reader cannot tell where one ends.
+// Each bani's first row is tagged `pothiBaniStart`, with the bani's id and its
+// Unicode name, so the page opens a headed section for it. Without that the
+// banis run together with no seam, and neither the reader nor the page can
+// tell where one ends.
 //
 // Fetches run in parallel and are then reassembled in the pothi's own order —
 // a serial loop over a ten-bani pothi is ten round trips to SQLite before the
 // first line of text appears.
-const useFetchPothi = (baniIds) => {
+//
+// `banis` is the pothi's banis in order: `{ id, title, titleUni }`.
+const useFetchPothi = (banis) => {
   const [shabad, setShabad] = useState([]);
   const [isLoading, setLoading] = useState(false);
   const baniLength = useSelector((state) => state.baniLength);
@@ -31,9 +34,12 @@ const useFetchPothi = (baniIds) => {
   const isVishraam = useSelector((state) => state.isVishraam);
   const padched = useSelector((state) => state.padched);
 
-  // The array identity changes on every render of the caller; the contents are
-  // what actually matter to the fetch.
-  const key = (baniIds ?? []).join(",");
+  // The array identity changes on every render of the caller; the ids are what
+  // actually matter to the fetch. The names ride along in a ref, since a bani's
+  // name never changes while its id stays the same.
+  const key = (banis ?? []).map((bani) => bani.id).join(",");
+  const banisRef = useRef(banis);
+  banisRef.current = banis;
 
   const fetchPothi = useCallback(async () => {
     if (!key) {
@@ -68,10 +74,23 @@ const useFetchPothi = (baniIds) => {
           }
         })
       );
+      const titles = new Map(
+        (banisRef.current ?? []).map((bani) => [
+          Number(bani.id),
+          bani.titleUni || convertToUnicode(bani.title || ""),
+        ])
+      );
       setShabad(
         parts.flatMap((rows, index) =>
           rows.map((row, rowIndex) =>
-            rowIndex === 0 ? { ...row, pothiBaniStart: true, pothiIndex: index } : row
+            rowIndex === 0
+              ? {
+                  ...row,
+                  pothiBaniStart: true,
+                  pothiBaniId: ids[index],
+                  pothiBaniTitle: titles.get(ids[index]) ?? "",
+                }
+              : row
           )
         )
       );

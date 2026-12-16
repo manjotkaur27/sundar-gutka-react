@@ -1,5 +1,6 @@
 import { constant, logNetworkError } from "@common";
-import { readFreshCache, writeCache } from "./dailyCache";
+import { localDateStr, readFreshCache, writeCache } from "./dailyCache";
+import { loadNanakshahiYear, nanakshahiDayOf } from "./nanakshahiYears";
 
 // The Nanakshahi date shown under the Fateh on the Dashboard.
 //
@@ -11,82 +12,34 @@ import { readFreshCache, writeCache } from "./dailyCache";
 // gurpurab dates sitting directly beneath it. One source now answers both, and
 // a correction upstream reaches users without an app release.
 //
-// Resolution is: today's cache -> our backend -> the bundled table below.
+// Resolution is: today's cache -> our backend -> the SGPC years the app holds
+// (see nanakshahiYears). Outside every year SGPC has published there is no
+// date at all, rather than a guessed one.
 
 const CACHE_KEY = "@nanakshahi_date_cache_v1";
 
-// Gregorian start of each Nanakshahi month, taken from the same calendar the
-// backend serves (queried per month at /v1/ns/558/:month/1). Used only when the
-// network is gone AND nothing is cached for today.
-//
-// These are NOT stable year to year — SGPC reckons the months sidereally, so
-// the starts drift a day: Magh began 13 Jan in 2026 and begins 14 Jan in 2027.
-// The NS 558 values are used, matching the gurpurab table, and like it they
-// want refreshing once the next Samat is published. Being a day out in the
-// offline fallback is a far smaller thing than the card being blank, which is
-// why this exists at all.
-export const NANAKSHAHI_MONTHS = [
-  { name: "Chet", gurmukhi: "ਚੇਤ", startMonth: 3, startDay: 14 },
-  { name: "Vaisakh", gurmukhi: "ਵੈਸਾਖ", startMonth: 4, startDay: 14 },
-  { name: "Jeth", gurmukhi: "ਜੇਠ", startMonth: 5, startDay: 15 },
-  { name: "Harh", gurmukhi: "ਹਾੜ", startMonth: 6, startDay: 15 },
-  { name: "Sawan", gurmukhi: "ਸਾਵਣ", startMonth: 7, startDay: 16 },
-  { name: "Bhadon", gurmukhi: "ਭਾਦੋਂ", startMonth: 8, startDay: 17 },
-  { name: "Assu", gurmukhi: "ਅੱਸੂ", startMonth: 9, startDay: 17 },
-  { name: "Katik", gurmukhi: "ਕੱਤਕ", startMonth: 10, startDay: 17 },
-  { name: "Maghar", gurmukhi: "ਮੱਘਰ", startMonth: 11, startDay: 16 },
-  { name: "Poh", gurmukhi: "ਪੋਹ", startMonth: 12, startDay: 16 },
-  { name: "Magh", gurmukhi: "ਮਾਘ", startMonth: 1, startDay: 14 },
-  { name: "Phagun", gurmukhi: "ਫੱਗਣ", startMonth: 2, startDay: 13 },
-];
-
-const FALLBACK_MONTHS = NANAKSHAHI_MONTHS;
-
-const startOf = (month, year) => new Date(year, month.startMonth - 1, month.startDay);
-
 /**
- * The bundled computation. SYNCHRONOUS on purpose: the header needs something
- * to print on its very first frame, and an empty date line that fills in a
- * moment later reads as a bug. The remote value replaces it when it arrives.
+ * The date from the SGPC years the app already holds. SYNCHRONOUS on purpose:
+ * the header needs something to print on its very first frame, and a date line
+ * that fills in a moment later reads as a bug. The remote value replaces it
+ * when it arrives. Null when the date is in no year the app holds.
  */
 export const getNanakshahiDate = (date = new Date()) => {
-  const year = date.getFullYear();
-  // The latest month start that is not in the future. Months whose start falls
-  // in Jan/Feb belong to the Nanakshahi year that began the previous March, so
-  // a date in early January is still in the PREVIOUS Gregorian year's Poh —
-  // hence the look-back rather than a plain scan of this year's starts.
-  let current = null;
-  let currentStart = null;
-  FALLBACK_MONTHS.forEach((m) => {
-    [year - 1, year].forEach((y) => {
-      const start = startOf(m, y);
-      if (start <= date && (!currentStart || start > currentStart)) {
-        current = m;
-        currentStart = start;
-      }
-    });
-  });
-  // Only reachable if `date` precedes every start we know, which the look-back
-  // above makes impossible in practice; kept so the header cannot crash.
-  if (!current) {
-    current = FALLBACK_MONTHS[0];
-    currentStart = startOf(current, year);
-  }
-  const day = Math.floor((date - currentStart) / 86400000) + 1;
-  const d = day > 0 ? day : 1;
+  const found = nanakshahiDayOf(localDateStr(date));
+  if (!found) return null;
   return {
-    day: d,
-    monthName: current.name,
-    monthGurmukhi: current.gurmukhi,
-    label: `${d} ${current.name} (${current.gurmukhi})`,
+    day: found.day,
+    monthName: found.name.en,
+    monthGurmukhi: found.name.pa,
+    label: `${found.day} ${found.name.en} (${found.name.pa})`,
     _source: "local",
   };
 };
 
 /**
  * The real value, from our backend. Resolves to null rather than throwing when
- * there is nothing better than the bundled table to show — the header treats a
- * null as "keep what you have", so an outage costs nothing visible.
+ * there is nothing better than the app's own SGPC years to show — the header
+ * treats a null as "keep what you have", so an outage costs nothing visible.
  */
 export const fetchNanakshahiDate = async () => {
   const cached = await readFreshCache(CACHE_KEY);
@@ -102,8 +55,12 @@ export const fetchNanakshahiDate = async () => {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     // A 200 is not the same as an answer — see the backend's mapDate for why
-    // this source has to be checked rather than trusted.
-    if (!data?.label) return null;
+    // this source has to be checked rather than trusted. It also answers for
+    // Samats SGPC has not published, with dates of its own, so the year has to
+    // be one SGPC has.
+    const { year } = data ?? {};
+    if (!data?.label || !Number.isInteger(year) || year < 1) return null;
+    if (!(await loadNanakshahiYear(year))) return null;
     const value = { ...data, _source: "api" };
     writeCache(CACHE_KEY, value);
     return value;

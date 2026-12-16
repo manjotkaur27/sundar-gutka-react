@@ -273,8 +273,11 @@ export const getShabadFromID = async (
                     // WebView's sync-scroll needs them to enlarge/center just the
                     // sung line (.pline[data-pseq]) instead of the whole paragraph.
                     // Gurmukhi only — transliteration/translations never enlarge.
-                    gurmukhi = `<span class="pline" data-pseq="${Seq}">${curGurmukhi}</span>`;
-                    gurmukhiUni = `<span class="pline" data-pseq="${Seq}">${curGurmukhiUni}</span>`;
+                    // data-id is the verse's row ID — the same id the verse has as
+                    // its own .text-item in line mode — so a saved Tuk names one
+                    // verse whichever mode it was saved or is read in.
+                    gurmukhi = `<span class="pline" data-pseq="${Seq}" data-id="${ID}">${curGurmukhi}</span>`;
+                    gurmukhiUni = `<span class="pline" data-pseq="${Seq}" data-id="${ID}">${curGurmukhiUni}</span>`;
                     transliteration = translit;
                     englishTranslation = English;
                     punjabiTranslation = Punjabi;
@@ -283,8 +286,8 @@ export const getShabadFromID = async (
                     paragraphSequences = [Seq]; // Start new sequence array with first verse ID
                   } else {
                     const space = isLarivar ? "" : " ";
-                    gurmukhi += `${space}<span class="pline" data-pseq="${Seq}">${curGurmukhi}</span>`;
-                    gurmukhiUni += `${space}<span class="pline" data-pseq="${Seq}">${curGurmukhiUni}</span>`;
+                    gurmukhi += `${space}<span class="pline" data-pseq="${Seq}" data-id="${ID}">${curGurmukhi}</span>`;
+                    gurmukhiUni += `${space}<span class="pline" data-pseq="${Seq}" data-id="${ID}">${curGurmukhiUni}</span>`;
                     transliteration += ` ${translit}`;
                     englishTranslation += ` ${English}`;
                     punjabiTranslation += ` ${Punjabi}`;

@@ -188,6 +188,19 @@ export const removeTukBookmark = (baniId, elementId) => ({
   type: actionTypes.REMOVE_TUK_BOOKMARK,
   payload: { baniId, elementId },
 });
+
+export const setTukBookmarks = (byBani) => ({
+  type: actionTypes.SET_TUK_BOOKMARKS,
+  payload: byBani,
+});
+
+// Saved Tuk sync bookkeeping — see tukBookmarks/syncModel.
+// patch: { clocks?, tombstones?, base?, removeTombstones?, removeClocks?,
+//          lastSyncedAt?, replace? }
+export const mergeTukBookmarksSyncMeta = (patch) => ({
+  type: actionTypes.MERGE_TUK_BOOKMARKS_SYNC_META,
+  payload: patch,
+});
 export const toggleReminders = (value) => {
   trackSettingEvent(constant.REMINDERS, value);
   return { type: actionTypes.TOGGLE_REMINDERS, value };

@@ -18,8 +18,11 @@ const useReadingSession = ({ baniId, baniTitle, navigation, scrollPercentRef }) 
   const startTimeRef = useRef(null);
 
   // Synchronous — captures timestamps and queues DB work; returns instantly.
+  //
+  // No bani, no session: a pothi read whole has none until its page has loaded
+  // and the Reader knows which bani the reader is in.
   const saveSession = useCallback(() => {
-    if (!startTimeRef.current) return;
+    if (!startTimeRef.current || baniId == null) return;
     const start = startTimeRef.current;
     startTimeRef.current = null;
 
@@ -65,12 +68,12 @@ const useReadingSession = ({ baniId, baniTitle, navigation, scrollPercentRef }) 
         logError(new Error(`useReadingSession save failed: ${err?.message || err}`));
       }
     });
-  }, [baniId, baniTitle]);
+  }, [baniId, baniTitle, scrollPercentRef]);
 
   const startSession = useCallback(() => {
-    if (startTimeRef.current) return;
+    if (startTimeRef.current || baniId == null) return;
     startTimeRef.current = Date.now();
-  }, []);
+  }, [baniId]);
 
   // A session is flushed on FOUR distinct signals because no single one fires
   // reliably across every way the user can leave the Reader. saveSession is
@@ -116,12 +119,17 @@ const useReadingSession = ({ baniId, baniTitle, navigation, scrollPercentRef }) 
     return () => subscription.remove();
   }, [saveSession, startSession]);
 
-  // Unmount cleanup (e.g. hardware back)
+  // Unmount cleanup (e.g. hardware back). This also runs when the Reader swaps
+  // to another bani in place — a pothi's Previous / Next, a navigate that only
+  // changes its params, or scrolling from one bani into the next on a pothi read
+  // whole — where no focus or blur fires: the bani being left is recorded, and
+  // the one now on screen starts its own session.
   useEffect(() => {
+    if (navigation.isFocused?.()) startSession();
     return () => {
       saveSession();
     };
-  }, [saveSession]);
+  }, [navigation, saveSession, startSession]);
 };
 
 export default useReadingSession;

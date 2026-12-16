@@ -316,6 +316,20 @@ describe("BottomNavigation", () => {
     // Music should NOT be null
     expect(getByLabelText("bottomnav-Music")).toBeTruthy();
   });
+
+  test("leaves out the Music tab when the Reader has no audio to offer (a pothi read whole)", () => {
+    mockNavigation = createNavigation({ currentRoute: "Reader" });
+    mockUseNavigation.mockReturnValue(mockNavigation);
+
+    const { getByLabelText, queryByLabelText } = render(
+      <BottomNavigation activeKey="Read" context="reader" showMusic={false} />
+    );
+
+    expect(queryByLabelText("bottomnav-Music")).toBeNull();
+    expect(getByLabelText("bottomnav-Home")).toBeTruthy();
+    expect(getByLabelText("bottomnav-Read")).toBeTruthy();
+    expect(getByLabelText("bottomnav-Settings")).toBeTruthy();
+  });
 });
 
 // Who pads the bottom safe-area inset, and how much of it.

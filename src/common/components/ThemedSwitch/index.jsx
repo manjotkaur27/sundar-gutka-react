@@ -24,6 +24,7 @@ const ThemedSwitch = ({
   thumbBorderColor = null,
   onTrackColor = null,
   offTrackColor = null,
+  accessibilityLabel = undefined,
 }) => {
   const { c, scale } = useTokens();
   const progress = useRef(new Animated.Value(value ? 1 : 0)).current;
@@ -60,6 +61,7 @@ const ThemedSwitch = ({
   return (
     <Pressable
       accessibilityRole="switch"
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ checked: value, disabled: !!disabled }}
       disabled={disabled}
       onPress={handlePress}
@@ -106,6 +108,12 @@ ThemedSwitch.propTypes = {
   thumbBorderColor: PropTypes.string,
   onTrackColor: PropTypes.string,
   offTrackColor: PropTypes.string,
+  /**
+   * What the switch controls, for a screen reader. Needed when no text beside
+   * it is read out with it — for a switch inside a labelled settings row, the
+   * row already says.
+   */
+  accessibilityLabel: PropTypes.string,
 };
 
 export default ThemedSwitch;
