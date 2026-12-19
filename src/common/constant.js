@@ -254,7 +254,7 @@ export default {
   // Seva v2: every Seva page as COMPLETE HTML documents (one per app theme, in
   // the requested language) that the app renders as-is in a WebView. v1 above
   // stays for older builds; this build reads v2. See docs/seva-web-contract.md.
-  SEVA_WEB_CONFIG_API_URL: `${KHALIS_API_BASE} w w            w`,
+  SEVA_WEB_CONFIG_API_URL: `${KHALIS_API_BASE}/v2/seva/config`,
   SEVA_WEB_MEANS_API_BASE: `${KHALIS_API_BASE}/v2/seva-means`,
   // Reading themes served by the backend (public, no auth), merged over the
   // bundled set — see theme/reader/registry.
