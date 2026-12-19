@@ -13,6 +13,9 @@ const STRINGS = new LocalizedStrings({
     above_raag_headings: "Above Raag Headings",
     anmol_lipi: "Anmol Lipi",
     APP_VERSION: "App Version",
+    banidb_legacy: "BaniDB (legacy)",
+    banidb_v2: "BaniDB v2",
+    hi_translations: "Hindi Translations",
     PUSH_TOKEN: "Push token",
     PUSH_TOKEN_HINT: "Copy or share this token to test a push campaign on this phone only.",
     AUTO_SCROLL: "Auto Scroll",
@@ -76,6 +79,7 @@ const STRINGS = new LocalizedStrings({
     ALARM_PERM_BODY:
       "Android needs permission to alert you at an exact time. Without it your reminders will not go off.",
     OPEN_SETTINGS: "Open settings",
+    translations_source: "Translations Source",
     WEBVIEW_MISSING_TITLE: "Web content can't be shown",
     WEBVIEW_MISSING_BODY:
       "This phone's Android System WebView is missing, turned off or being updated, so the reading page cannot open. Update or enable it, then try again.",
@@ -541,6 +545,9 @@ const STRINGS = new LocalizedStrings({
     above_raag_headings: "राग शीर्षक",
     anmol_lipi: "अनमोल लिपि",
     APP_VERSION: "एप्प वर्जन",
+    banidb_legacy: "BaniDB (पुराना)",
+    banidb_v2: "BaniDB v2",
+    hi_translations: "हिंदी अनुवाद",
     PUSH_TOKEN: "पुश टोकन",
     PUSH_TOKEN_HINT: "केवल इस फ़ोन पर पुश अभियान का परीक्षण करने के लिए यह टोकन कॉपी या साझा करें।",
     AUTO_SCROLL: "ऑटो स्क्रॉल",
@@ -603,6 +610,7 @@ const STRINGS = new LocalizedStrings({
     ALARM_PERM_BODY:
       "सही समय पर सूचित करने के लिए Android को अनुमति चाहिए। इसके बिना आपके रिमाइंडर नहीं बजेंगे।",
     OPEN_SETTINGS: "सेटिंग्स खोलें",
+    translations_source: "अनुवाद का स्रोत",
     WEBVIEW_MISSING_TITLE: "वेब सामग्री नहीं दिखाई जा सकती",
     WEBVIEW_MISSING_BODY:
       "इस फ़ोन का Android System WebView मौजूद नहीं है, बंद है या अपडेट हो रहा है, इसलिए पाठ पृष्ठ नहीं खुल सकता। इसे अपडेट या चालू करें, फिर पुनः प्रयास करें।",
@@ -1071,6 +1079,9 @@ const STRINGS = new LocalizedStrings({
     above_raag_headings: "ਰਾਗ ਸਿਰਨਾਵੇਂ",
     anmol_lipi: "ਅਨਮੋਲ ਲਿਪੀ",
     APP_VERSION: "ਐਪ ਵਰਜ਼ਨ",
+    banidb_legacy: "BaniDB (ਪੁਰਾਣਾ)",
+    banidb_v2: "BaniDB v2",
+    hi_translations: "ਹਿੰਦੀ ਤਰਜਮਾ",
     PUSH_TOKEN: "ਪੁਸ਼ ਟੋਕਨ",
     PUSH_TOKEN_HINT: "ਸਿਰਫ਼ ਇਸ ਫ਼ੋਨ ਉੱਤੇ ਪੁਸ਼ ਮੁਹਿੰਮ ਪਰਖਣ ਲਈ ਇਹ ਟੋਕਨ ਕਾਪੀ ਜਾਂ ਸਾਂਝਾ ਕਰੋ।",
     AUTO_SCROLL: "ਆਟੋ ਸਕਰੋਲ",
@@ -1132,6 +1143,7 @@ const STRINGS = new LocalizedStrings({
     ALARM_PERM_BODY:
       "ਸਹੀ ਸਮੇਂ ਤੇ ਸੂਚਿਤ ਕਰਨ ਲਈ Android ਨੂੰ ਇਜਾਜ਼ਤ ਚਾਹੀਦੀ ਹੈ। ਇਸ ਤੋਂ ਬਿਨਾਂ ਤੁਹਾਡੇ ਰਿਮਾਈਂਡਰ ਨਹੀਂ ਵੱਜਣਗੇ।",
     OPEN_SETTINGS: "ਸੈਟਿੰਗਾਂ ਖੋਲ੍ਹੋ",
+    translations_source: "ਤਰਜਮੇ ਦਾ ਸਰੋਤ",
     WEBVIEW_MISSING_TITLE: "ਵੈੱਬ ਸਮੱਗਰੀ ਨਹੀਂ ਦਿਖਾਈ ਜਾ ਸਕਦੀ",
     WEBVIEW_MISSING_BODY:
       "ਇਸ ਫ਼ੋਨ ਦਾ Android System WebView ਮੌਜੂਦ ਨਹੀਂ, ਬੰਦ ਹੈ ਜਾਂ ਅੱਪਡੇਟ ਹੋ ਰਿਹਾ ਹੈ, ਇਸ ਲਈ ਪਾਠ ਪੰਨਾ ਨਹੀਂ ਖੁੱਲ੍ਹ ਸਕਦਾ। ਇਸਨੂੰ ਅੱਪਡੇਟ ਜਾਂ ਚਾਲੂ ਕਰੋ, ਫਿਰ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
@@ -1599,6 +1611,9 @@ const STRINGS = new LocalizedStrings({
     above_raag_headings: "Au-Dessus des rubriques raag",
     anmol_lipi: "Anmol Leppi",
     APP_VERSION: "Version",
+    banidb_legacy: "BaniDB (ancien)",
+    banidb_v2: "BaniDB v2",
+    hi_translations: "Traductions en hindi",
     PUSH_TOKEN: "Jeton push",
     PUSH_TOKEN_HINT:
       "Copiez ou partagez ce jeton pour tester une campagne push sur ce téléphone uniquement.",
@@ -1663,6 +1678,7 @@ const STRINGS = new LocalizedStrings({
     ALARM_PERM_BODY:
       "Android a besoin d'une autorisation pour vous alerter à l'heure exacte. Sans elle, vos rappels ne se déclencheront pas.",
     OPEN_SETTINGS: "Ouvrir les réglages",
+    translations_source: "Origine des traductions",
     WEBVIEW_MISSING_TITLE: "Le contenu web ne peut pas s'afficher",
     WEBVIEW_MISSING_BODY:
       "Android System WebView est absent, désactivé ou en cours de mise à jour sur ce téléphone, la page de lecture ne peut donc pas s'ouvrir. Mettez-le à jour ou activez-le, puis réessayez.",
@@ -2144,6 +2160,9 @@ const STRINGS = new LocalizedStrings({
     above_raag_headings: "Sopra i titoli raag ",
     anmol_lipi: "Anmòl Leppi",
     APP_VERSION: "Versione",
+    banidb_legacy: "BaniDB (precedente)",
+    banidb_v2: "BaniDB v2",
+    hi_translations: "Traduzioni in hindi",
     PUSH_TOKEN: "Token push",
     PUSH_TOKEN_HINT:
       "Copia o condividi questo token per provare una campagna push solo su questo telefono.",
@@ -2206,6 +2225,7 @@ const STRINGS = new LocalizedStrings({
     ALARM_PERM_BODY:
       "Android richiede l'autorizzazione per avvisarti all'ora esatta. Senza, i tuoi promemoria non suoneranno.",
     OPEN_SETTINGS: "Apri impostazioni",
+    translations_source: "Origine delle traduzioni",
     WEBVIEW_MISSING_TITLE: "Impossibile mostrare il contenuto web",
     WEBVIEW_MISSING_BODY:
       "Android System WebView su questo telefono è assente, disattivato o in aggiornamento, quindi la pagina di lettura non può aprirsi. Aggiornalo o attivalo, poi riprova.",
@@ -2681,6 +2701,9 @@ const STRINGS = new LocalizedStrings({
     above_raag_headings: "Por encima de los títulos raag ",
     anmol_lipi: "Anmól Lippi ",
     APP_VERSION: "Versión ",
+    banidb_legacy: "BaniDB (anterior)",
+    banidb_v2: "BaniDB v2",
+    hi_translations: "Traducciones al hindi",
     PUSH_TOKEN: "Token push",
     PUSH_TOKEN_HINT:
       "Copia o comparte este token para probar una campaña push solo en este teléfono.",
@@ -2744,6 +2767,7 @@ const STRINGS = new LocalizedStrings({
     ALARM_PERM_BODY:
       "Android necesita permiso para avisarte a la hora exacta. Sin él, tus recordatorios no sonarán.",
     OPEN_SETTINGS: "Abrir ajustes",
+    translations_source: "Origen de las traducciones",
     WEBVIEW_MISSING_TITLE: "No se puede mostrar el contenido web",
     WEBVIEW_MISSING_BODY:
       "Android System WebView falta, está desactivado o se está actualizando en este teléfono, así que la página de lectura no puede abrirse. Actualízalo o actívalo y vuelve a intentarlo.",

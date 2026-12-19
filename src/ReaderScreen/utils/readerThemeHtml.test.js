@@ -37,6 +37,7 @@ const SHABAD = [
     englishTranslations: "One Universal Creator",
     punjabiTranslations: "ਇੱਕ ਓਅੰਕਾਰ",
     spanishTranslations: "Un Creador Universal",
+    hindiTranslations: "एक सर्वव्यापी सृष्टिकर्ता",
   },
   {
     id: "2",
@@ -48,6 +49,7 @@ const SHABAD = [
     englishTranslations: "Truth is the Name",
     punjabiTranslations: "ਸਤਿ ਨਾਮੁ",
     spanishTranslations: "La Verdad es el Nombre",
+    hindiTranslations: "सत्य नाम है",
   },
 ];
 
@@ -58,6 +60,7 @@ const html = (theme, opts = {}) =>
     "SMALL",
     opts.fontFace ?? "GurbaniAkharTrue",
     opts.isEnglishTranslation ?? true,
+    false,
     false,
     false,
     theme,
@@ -366,6 +369,7 @@ describe("loadHTML page top margin", () => {
       true,
       false,
       false,
+      false,
       light,
       false,
       pageTopMargin
@@ -389,7 +393,7 @@ describe("a pothi read whole", () => {
     { ...SHABAD[1], id: "21", pothiBaniStart: true, pothiBaniId: "9", pothiBaniTitle: "ਰਹਰਾਸਿ" },
   ];
   const page = (shabad) =>
-    loadHTML(shabad, false, "SMALL", "GurbaniAkharTrue", false, false, false, light, false);
+    loadHTML(shabad, false, "SMALL", "GurbaniAkharTrue", false, false, false, false, light, false);
   const body = (out) => out.slice(out.indexOf("<body"));
 
   it("puts each bani's lines in a section of its own, headed with its name", () => {
@@ -421,5 +425,30 @@ describe("a pothi read whole", () => {
     const out = body(page(SHABAD));
     expect(out).not.toContain("<section");
     expect(out).not.toContain("pothi-bani-heading");
+  });
+});
+
+describe("loadHTML translations", () => {
+  const page = ({ english = false, punjabi = false, spanish = false, hindi = false }) =>
+    loadHTML(SHABAD, false, "SMALL", "GurbaniAkharTrue", english, punjabi, spanish, hindi, light);
+
+  it("shows the Hindi translation only when it is turned on", () => {
+    expect(page({})).not.toContain("सत्य नाम है");
+    const out = page({ hindi: true });
+    expect(out).toContain("एक सर्वव्यापी सृष्टिकर्ता");
+    expect(out).toContain("सत्य नाम है");
+  });
+
+  it("puts Hindi after the other translations, in the translation style", () => {
+    const out = page({ english: true, punjabi: true, spanish: true, hindi: true });
+    const line = out.slice(out.indexOf('id="2"'));
+    const order = ["Truth is the Name", "La Verdad es el Nombre", "सत्य नाम है"].map((text) =>
+      line.indexOf(text)
+    );
+    expect(order.every((at) => at > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    const spanishDiv = line.slice(line.lastIndexOf("<div", order[1]), order[1]);
+    const hindiDiv = line.slice(line.lastIndexOf("<div", order[2]), order[2]);
+    expect(hindiDiv).toBe(spanishDiv);
   });
 });

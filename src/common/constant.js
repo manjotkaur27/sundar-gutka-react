@@ -116,6 +116,12 @@ export default {
   LANGUAGE: "appLanguage",
   TRANSLITERATION_LANGUAGE: "transliterationLanguage",
   SPANISH: "spanish",
+  HINDI_TRANSLATION: "hindiTranslation",
+  TRANSLATION_SOURCE: "translationSource",
+  // Where the English translation comes from. Legacy is the bundled BaniDB text;
+  // v2 is Prof. Sahib Singh's English from our backend, line by line, over it.
+  TRANSLATION_SOURCE_LEGACY: "banidb",
+  TRANSLATION_SOURCE_V2: "banidbV2",
   NIGHT_MODE: "nightMode",
   KEEP_AWAKE: "keepAwake",
   BANI_LENGTH: "baniLength",
@@ -292,6 +298,15 @@ export default {
   // Max parallel manifest fetches during the eager catalog prefetch, so a cold
   // sync never fans out ~30 simultaneous requests on a low-end device.
   AUDIO_CATALOG_SYNC_CONCURRENCY: 4,
+  // Prof. Sahib Singh's English for the "BaniDB v2" translation source: a
+  // manifest of per-bani content hashes, and each bani's lines by row id.
+  BANIDB_V2_ENGLISH_API_URL: `${KHALIS_API_BASE}/banidb-v2/english`,
+  // The v2 manifest is checked on launch, on return to the app and on coming
+  // back online, and on this interval while the app stays open.
+  BANIDB_V2_CHECK_INTERVAL_MS: 24 * 60 * 60 * 1000,
+  // The shortest gap between two checks. The server caches the manifest for
+  // five minutes, so asking again sooner could only get the same answer.
+  BANIDB_V2_MIN_CHECK_GAP_MS: 5 * 60 * 1000,
   // How long after launch the eager catalog sweep may begin. The sweep has no
   // deadline at all — its cache is read on the NEXT visit to a bani — while
   // everything it competes with at launch does: on a fresh install the bundled

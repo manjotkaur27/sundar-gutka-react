@@ -1,15 +1,20 @@
 /* eslint-env jest */
 import { renderHook, waitFor } from "@testing-library/react-native";
 import { getShabadFromID } from "@database";
+import { getEnglishOverride } from "../../services/banidbV2/englishCache";
 import useFetchPothi from "./useFetchPothi";
 
-jest.mock("react-redux", () => ({ useSelector: (select) => select({}) }));
+let mockState = {};
+jest.mock("react-redux", () => ({ useSelector: (select) => select(mockState) }));
 jest.mock("@common", () => ({
   convertToUnicode: (text) => `uni(${text})`,
   logError: jest.fn(),
   logMessage: jest.fn(),
 }));
 jest.mock("@database", () => ({ getShabadFromID: jest.fn() }));
+jest.mock("../../services/banidbV2/englishCache", () => ({
+  getEnglishOverride: jest.fn(async () => null),
+}));
 
 // Read Pothi reads every bani of a pothi as one page: the hook fetches them all
 // and joins them into one row array, in the pothi's order, with each bani's
@@ -26,6 +31,7 @@ const fetched = async (banis) => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockState = {};
   getShabadFromID.mockImplementation((id) => Promise.resolve(rows(id, id === 2 ? 3 : 2)));
 });
 
@@ -66,6 +72,22 @@ describe("useFetchPothi", () => {
     expect(shabad).toEqual([
       { id: "9-0", sequence: 1, pothiBaniStart: true, pothiBaniId: 9, pothiBaniTitle: "y" },
     ]);
+  });
+
+  it("lays each bani's own v2 English over it when that source is chosen", async () => {
+    mockState = { translationSource: "banidbV2" };
+    getEnglishOverride.mockImplementation(async (source, id) => ({ [id]: `v2 ${id}` }));
+    await fetched([
+      { id: 4, titleUni: "a" },
+      { id: 9, titleUni: "b" },
+    ]);
+    expect(getEnglishOverride.mock.calls).toEqual([
+      ["banidbV2", 4],
+      ["banidbV2", 9],
+    ]);
+    const overrideFor = (id) => getShabadFromID.mock.calls.find(([baniId]) => baniId === id)[10];
+    expect(overrideFor(4)).toEqual({ 4: "v2 4" });
+    expect(overrideFor(9)).toEqual({ 9: "v2 9" });
   });
 
   it("fetches nothing without banis", async () => {

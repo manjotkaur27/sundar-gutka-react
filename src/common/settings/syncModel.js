@@ -54,6 +54,8 @@ export const SYNCED_SETTINGS = Object.freeze({
   isEnglishTranslation: actionTypes.TOGGLE_ENGLISH_TRANSLATION,
   isPunjabiTranslation: actionTypes.TOGGLE_PUNJABI_TRANSLATION,
   isSpanishTranslation: actionTypes.TOGGLE_SPANISH_TRANSLATION,
+  isHindiTranslation: actionTypes.TOGGLE_HINDI_TRANSLATION,
+  translationSource: actionTypes.SET_TRANSLATION_SOURCE,
   isHeaderFooter: actionTypes.TOGGLE_HEADER_FOOTER,
   isNanakshahiCalendar: actionTypes.TOGGLE_NANAKSHAHI_CALENDAR,
   baniOrder: actionTypes.SET_BANI_ORDER,

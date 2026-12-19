@@ -139,6 +139,7 @@ const Reader = ({ navigation, route }) => {
   const isEnglishTranslation = useSelector((state) => state.isEnglishTranslation);
   const isPunjabiTranslation = useSelector((state) => state.isPunjabiTranslation);
   const isSpanishTranslation = useSelector((state) => state.isSpanishTranslation);
+  const isHindiTranslation = useSelector((state) => state.isHindiTranslation);
   const isParagraphMode = useSelector((state) => state.isParagraphMode);
   const isVishraam = useSelector((state) => state.isVishraam);
   const vishraamOption = useSelector((state) => state.vishraamOption);
@@ -676,6 +677,7 @@ const Reader = ({ navigation, route }) => {
         isEnglishTranslation,
         isPunjabiTranslation,
         isSpanishTranslation,
+        isHindiTranslation,
         readerTheme,
         isLarivaar,
         pageTopMarginRef.current,
@@ -694,6 +696,7 @@ const Reader = ({ navigation, route }) => {
     isEnglishTranslation,
     isPunjabiTranslation,
     isSpanishTranslation,
+    isHindiTranslation,
     readerTheme,
     isLarivaar,
     fontScale,

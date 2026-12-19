@@ -170,6 +170,14 @@ export const toggleSpanishTranslation = (value) => {
   trackSettingEvent(constant.SPANISH, value);
   return { type: actionTypes.TOGGLE_SPANISH_TRANSLATION, value };
 };
+export const toggleHindiTranslation = (value) => {
+  trackSettingEvent(constant.HINDI_TRANSLATION, value);
+  return { type: actionTypes.TOGGLE_HINDI_TRANSLATION, value };
+};
+export const setTranslationSource = (value) => {
+  trackSettingEvent(constant.TRANSLATION_SOURCE, value);
+  return { type: actionTypes.SET_TRANSLATION_SOURCE, value };
+};
 export const setBookmarkPosition = (value) => {
   trackSettingEvent(constant.BOOKMARKS, value);
   return { type: actionTypes.SET_BOOKMARK_POSITION, value };
@@ -479,6 +487,7 @@ const readerThemeSeedableToggles = () => ({
   isEnglishTranslation: toggleEnglishTranslation,
   isPunjabiTranslation: togglePunjabiTranslation,
   isSpanishTranslation: toggleSpanishTranslation,
+  isHindiTranslation: toggleHindiTranslation,
 });
 
 // Applies a theme, plus the one-time "seeding" of the display settings a

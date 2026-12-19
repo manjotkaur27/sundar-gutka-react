@@ -43,6 +43,7 @@ import toastConfig from "./src/common/toastConfig";
 import { TrackPlayerSetup } from "./src/common/TrackPlayerUtils";
 import Navigation from "./src/navigation";
 import useInAppUpdate from "./src/services/appUpdate/useInAppUpdate";
+import useBaniDbV2Sync from "./src/services/banidbV2/useBaniDbV2Sync";
 import useDashboardSync from "./src/services/dashboard/useDashboardSync";
 import { reportRecentExits } from "./src/services/diagnostics/exitReasons";
 import usePushRegistration from "./src/services/push/usePushRegistration";
@@ -93,6 +94,8 @@ const GlobalServices = () => {
   // the launch window (see AUDIO_CATALOG_SYNC_DELAY_MS), so it cannot compete
   // with the fresh-install DB seed it used to be blamed for.
   useAudioCatalogSync();
+  // The "BaniDB v2" English, kept on disk while that translation source is on.
+  useBaniDbV2Sync();
   // Account dashboard sync. Mounted HERE and not in DashboardScreen: on that
   // screen both the push and the restore only existed while it was mounted, so
   // signing in anywhere else never got the account's data up or down.

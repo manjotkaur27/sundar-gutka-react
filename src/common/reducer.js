@@ -163,6 +163,14 @@ const isSpanishTranslation = createReducer(false, {
   [actionTypes.TOGGLE_SPANISH_TRANSLATION]: (state, action) => action.value,
 });
 
+const isHindiTranslation = createReducer(false, {
+  [actionTypes.TOGGLE_HINDI_TRANSLATION]: (state, action) => action.value,
+});
+
+const translationSource = createReducer(constant.TRANSLATION_SOURCE_LEGACY, {
+  [actionTypes.SET_TRANSLATION_SOURCE]: (state, action) => action.value,
+});
+
 const isPunjabiTranslation = createReducer(false, {
   [actionTypes.TOGGLE_PUNJABI_TRANSLATION]: (state, action) => action.value,
 });
@@ -993,6 +1001,8 @@ const appReducer = combineReducers({
   isEnglishTranslation,
   isPunjabiTranslation,
   isSpanishTranslation,
+  isHindiTranslation,
+  translationSource,
   bookmarkPosition,
   bookmarkSequenceString,
   tukBookmarks,

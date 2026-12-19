@@ -265,6 +265,7 @@ export const loadHTML = (
   isEnglishTranslation,
   isPunjabiTranslation,
   isSpanishTranslation,
+  isHindiTranslation,
   readerTheme,
   isLarivaar,
   pageTopMargin,
@@ -376,6 +377,21 @@ export const loadHTML = (
         if (isSpanishTranslation) {
           contentHtml += createDiv(
             item.spanishTranslations,
+            item.header,
+            TRANSLATION_LC,
+            textAlign,
+            fontSize,
+            readerTheme,
+            isLarivaar,
+            "",
+            null,
+            phoneFontScale
+          );
+        }
+
+        if (isHindiTranslation) {
+          contentHtml += createDiv(
+            item.hindiTranslations,
             item.header,
             TRANSLATION_LC,
             textAlign,

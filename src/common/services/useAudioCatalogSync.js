@@ -8,6 +8,7 @@ import { fetchRawBaniAudio } from "../../services/audioApi";
 import { setAudioCatalogEntries, setAudioCatalogMeta } from "../actions";
 import constant from "../constant";
 import { useNetwork } from "../context";
+import runWithConcurrency from "../runWithConcurrency";
 import { reconcileDownloads } from "./audioReconcile";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -39,20 +40,6 @@ const safeGetAppVersion = () => {
   } catch (_) {
     return "unknown";
   }
-};
-
-// Minimal promise pool — process `items` with at most `limit` in flight.
-const runWithConcurrency = async (items, limit, worker) => {
-  const queue = [...items];
-  const size = Math.max(1, Math.min(limit || 1, queue.length));
-  const runners = Array.from({ length: size }, async () => {
-    while (queue.length) {
-      const item = queue.shift();
-      // eslint-disable-next-line no-await-in-loop
-      await worker(item);
-    }
-  });
-  await Promise.all(runners);
 };
 
 const collectLyricsUrls = (groups, sink) => {

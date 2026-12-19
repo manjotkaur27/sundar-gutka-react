@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { useSelector } from "react-redux";
 import { logError, logMessage } from "@common";
 import { getShabadFromID } from "@database";
+import { getEnglishOverride } from "../../services/banidbV2/englishCache";
 
 const useFetchShabad = (shabadID) => {
   const [shabad, setShabad] = useState([]);
@@ -15,11 +16,13 @@ const useFetchShabad = (shabadID) => {
   const isParagraphMode = useSelector((state) => state.isParagraphMode);
   const isVishraam = useSelector((state) => state.isVishraam);
   const padched = useSelector((state) => state.padched);
+  const translationSource = useSelector((state) => state.translationSource);
 
   const fetchShabad = useCallback(async () => {
     try {
       setLoading(true);
       if (shabadID) {
+        const englishOverride = await getEnglishOverride(translationSource, shabadID);
         const shabadData = await getShabadFromID(
           shabadID,
           baniLength,
@@ -30,7 +33,8 @@ const useFetchShabad = (shabadID) => {
           isLarivaarAssist,
           isParagraphMode,
           isVishraam,
-          padched
+          padched,
+          englishOverride
         );
         if (shabadData) {
           setShabad(shabadData);
@@ -55,6 +59,7 @@ const useFetchShabad = (shabadID) => {
     isParagraphMode,
     isVishraam,
     padched,
+    translationSource,
   ]);
   useEffect(() => {
     fetchShabad();

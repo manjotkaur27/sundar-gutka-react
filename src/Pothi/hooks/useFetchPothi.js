@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import { convertToUnicode, logError, logMessage } from "@common";
 import { getShabadFromID } from "@database";
+import { getEnglishOverride } from "../../services/banidbV2/englishCache";
 
 // Every bani in a pothi, fetched and concatenated into ONE row array, for Read
 // Pothi in the Reader.
@@ -33,6 +34,7 @@ const useFetchPothi = (banis) => {
   const isParagraphMode = useSelector((state) => state.isParagraphMode);
   const isVishraam = useSelector((state) => state.isVishraam);
   const padched = useSelector((state) => state.padched);
+  const translationSource = useSelector((state) => state.translationSource);
 
   // The array identity changes on every render of the caller; the ids are what
   // actually matter to the fetch. The names ride along in a ref, since a bani's
@@ -52,6 +54,7 @@ const useFetchPothi = (banis) => {
       const parts = await Promise.all(
         ids.map(async (id) => {
           try {
+            const englishOverride = await getEnglishOverride(translationSource, id);
             const rows = await getShabadFromID(
               id,
               baniLength,
@@ -62,7 +65,8 @@ const useFetchPothi = (banis) => {
               isLarivaarAssist,
               isParagraphMode,
               isVishraam,
-              padched
+              padched,
+              englishOverride
             );
             return rows ?? [];
           } catch (error) {
@@ -111,6 +115,7 @@ const useFetchPothi = (banis) => {
     isParagraphMode,
     isVishraam,
     padched,
+    translationSource,
   ]);
 
   useEffect(() => {
