@@ -61,7 +61,6 @@ jest.mock("@common", () => ({
     POTHI_OPEN: "Open Pothi",
     POTHI_PIN: "Pin",
     POTHI_UNPIN: "Unpin",
-    POTHI_EMPTY_CONTENTS: "This pothi is empty",
     POTHI_REMOVE_BANI: "Remove from pothi",
     formatString: (t, params) => String(t).replace(/\{(\w+)\}/g, (_, k) => params[k]),
   },

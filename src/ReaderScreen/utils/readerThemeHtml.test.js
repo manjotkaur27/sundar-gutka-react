@@ -37,6 +37,7 @@ const SHABAD = [
     englishTranslations: "One Universal Creator",
     punjabiTranslations: "ਇੱਕ ਓਅੰਕਾਰ",
     spanishTranslations: "Un Creador Universal",
+    hindiTranslations: "एक सर्वव्यापी सृष्टिकर्ता",
   },
   {
     id: "2",
@@ -48,6 +49,7 @@ const SHABAD = [
     englishTranslations: "Truth is the Name",
     punjabiTranslations: "ਸਤਿ ਨਾਮੁ",
     spanishTranslations: "La Verdad es el Nombre",
+    hindiTranslations: "सत्य नाम है",
   },
 ];
 
@@ -58,6 +60,7 @@ const html = (theme, opts = {}) =>
     "SMALL",
     opts.fontFace ?? "GurbaniAkharTrue",
     opts.isEnglishTranslation ?? true,
+    false,
     false,
     false,
     theme,
@@ -435,6 +438,7 @@ describe("loadHTML page top margin", () => {
       true,
       false,
       false,
+      false,
       light,
       false,
       pageTopMargin
@@ -448,5 +452,99 @@ describe("loadHTML page top margin", () => {
     const out = withMargin(78);
     expect(out).toContain("margin-top:78px;");
     expect(out).not.toContain("margin-top:50px;");
+  });
+});
+
+describe("a pothi read whole", () => {
+  const POTHI = [
+    {
+      ...SHABAD[0],
+      id: "11",
+      pothiBaniStart: true,
+      pothiBaniId: "4",
+      pothiIndex: 0,
+      pothiBaniTitle: "ਜਪੁ <ਜੀ>",
+    },
+    { ...SHABAD[1], id: "12" },
+    {
+      ...SHABAD[1],
+      id: "21",
+      pothiBaniStart: true,
+      pothiBaniId: "9",
+      pothiIndex: 1,
+      pothiBaniTitle: "ਰਹਰਾਸਿ",
+    },
+  ];
+  const page = (shabad) =>
+    loadHTML(shabad, false, "SMALL", "GurbaniAkharTrue", false, false, false, false, light, false);
+  const body = (out) => out.slice(out.indexOf("<body"));
+
+  it("puts each bani's lines in a section of its own, headed with its name", () => {
+    const out = body(page(POTHI));
+    const sections = out.match(/<section class="pothi-bani" data-bani="\d+">/g);
+    expect(sections).toEqual([
+      '<section class="pothi-bani" data-bani="4">',
+      '<section class="pothi-bani" data-bani="9">',
+    ]);
+    // Bani 4 holds lines 11 and 12 and is closed before bani 9 opens.
+    const first = out.slice(out.indexOf('data-bani="4"'), out.indexOf('data-bani="9"'));
+    expect(first).toContain('id="11"');
+    expect(first).toContain('id="12"');
+    expect(first).not.toContain('id="21"');
+    expect(out).toContain('</section><section class="pothi-bani" data-bani="9">');
+    // The last section is closed at the end of the page.
+    expect((out.match(/<section /g) || []).length).toBe((out.match(/<\/section>/g) || []).length);
+  });
+
+  it("escapes the bani name and sizes the heading with the font-size setting", () => {
+    const out = body(page(POTHI));
+    expect(out).toContain("ਜਪੁ &lt;ਜੀ&gt;</h2>");
+    expect(out).not.toContain("<ਜੀ>");
+    const size = fontSizeForReader("SMALL", 1, false, light.typography.fontScale);
+    expect(out).toMatch(new RegExp(`class="pothi-divider"[^>]*font-size: ${size}px;`));
+  });
+
+  it("opens each bani with its name between two ornaments, in the heading colour", () => {
+    const out = body(page(POTHI));
+    expect((out.match(/class="pothi-divider"/g) || []).length).toBe(2);
+    expect((out.match(/class="pothi-ornament"/g) || []).length).toBe(4);
+    expect(out).toMatch(/class="pothi-divider"[^>]*color: var\(--gurbani-heading\)/);
+  });
+
+  it("names each divider by the bani's place in the pothi, for the jump to it", () => {
+    const out = body(page(POTHI));
+    expect(out).toContain('id="pothi-bani-0"');
+    expect(out).toContain('id="pothi-bani-1"');
+  });
+
+  it("adds no sections or headings to a single bani", () => {
+    const out = body(page(SHABAD));
+    expect(out).not.toContain("<section");
+    expect(out).not.toContain("pothi-bani-heading");
+  });
+});
+
+describe("loadHTML translations", () => {
+  const page = ({ english = false, punjabi = false, spanish = false, hindi = false }) =>
+    loadHTML(SHABAD, false, "SMALL", "GurbaniAkharTrue", english, punjabi, spanish, hindi, light);
+
+  it("shows the Hindi translation only when it is turned on", () => {
+    expect(page({})).not.toContain("सत्य नाम है");
+    const out = page({ hindi: true });
+    expect(out).toContain("एक सर्वव्यापी सृष्टिकर्ता");
+    expect(out).toContain("सत्य नाम है");
+  });
+
+  it("puts Hindi after the other translations, in the translation style", () => {
+    const out = page({ english: true, punjabi: true, spanish: true, hindi: true });
+    const line = out.slice(out.indexOf('id="2"'));
+    const order = ["Truth is the Name", "La Verdad es el Nombre", "सत्य नाम है"].map((text) =>
+      line.indexOf(text)
+    );
+    expect(order.every((at) => at > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    const spanishDiv = line.slice(line.lastIndexOf("<div", order[1]), order[1]);
+    const hindiDiv = line.slice(line.lastIndexOf("<div", order[2]), order[2]);
+    expect(hindiDiv).toBe(spanishDiv);
   });
 });

@@ -20,6 +20,7 @@ import {
   PauseIcon,
   ChevronDownIcon,
   ExpandCollapseIcon,
+  SkipTenIcon,
 } from "@common/icons";
 import { handlePlayerError } from "@common/TrackPlayerUtils";
 import { STRINGS, CustomText, setToastBottomReservation, trackPlayerForm } from "@common";
@@ -32,12 +33,17 @@ import {
 import { audioControlBarStyles, MINIMIZED_PLAYER_FOOTPRINT } from "../../style";
 import { useAudioTheme, useAudioThemedStyles } from "../../useAudioTheme";
 import checkLyricsFileAvailable from "../../utils/checkLRC";
+import formatClock from "../../utils/formatClock";
 import { getSequenceFromPosition } from "../../utils/getSequenceFromPosition";
+import { sanitizeDuration, shownDuration } from "../../utils/trackDuration";
 import ActionComponents from "../ActionComponent";
 import AudioSettingsModal from "../AudioSettingsModal";
 import DownloadButton from "../DownloadButton";
 import MinimizePlayer from "../MinimizePlayer";
 import ScrollViewComponent from "../ScrollViewComponent";
+
+// How far the back and forward buttons move. Their icons and labels say 10.
+const SKIP_SECONDS = 10;
 
 const AudioControlBar = ({
   isPlaying,
@@ -162,16 +168,6 @@ const AudioControlBar = ({
     return unsubscribe;
   }, [navigation, isAudioAutoPlay, isInitialized, currentPlaying?.id, play]);
 
-  const sanitizeDuration = (value) => {
-    const numericValue = Number(value);
-    if (!Number.isFinite(numericValue) || numericValue <= 0) {
-      return 0;
-    }
-    // Guard against corrupted native metadata spikes (e.g., very large bogus values).
-    const MAX_REASONABLE_DURATION_SECONDS = 12 * 60 * 60;
-    return Math.min(numericValue, MAX_REASONABLE_DURATION_SECONDS);
-  };
-
   const sanitizePosition = (value, duration) => {
     const numericValue = Number(value);
     if (!Number.isFinite(numericValue) || numericValue < 0) {
@@ -185,14 +181,7 @@ const AudioControlBar = ({
 
   const getTrackId = (track) => (track?.id != null ? String(track.id) : null);
 
-  // m:ss, and h:mm:ss from an hour up, so a long recording reads 1:32:10 rather than 92:10.
-  const formatTime = (seconds) => {
-    const safeSeconds = sanitizePosition(seconds, 0);
-    const hours = Math.floor(safeSeconds / 3600);
-    const mins = Math.floor((safeSeconds % 3600) / 60);
-    const secs = Math.floor(safeSeconds % 60).toString().padStart(2, "0");
-    return hours > 0 ? `${hours}:${mins.toString().padStart(2, "0")}:${secs}` : `${mins}:${secs}`;
-  };
+  const formatTime = (seconds) => formatClock(sanitizePosition(seconds, 0));
 
   // Memoize slider color to avoid recalculating on every render
   const sliderMinTrackColor = useMemo(() => {
@@ -214,16 +203,7 @@ const AudioControlBar = ({
       return;
     }
 
-    const nativeDuration = sanitizeDuration(progress.duration);
-    const manifestDuration = Number(currentPlaying?.trackLengthSec) || 0;
-
-    // Guard against stale ELST atoms in stream-copied/trimmed M4A files:
-    // if the native player reports a duration far beyond the manifest value
-    // (e.g. the edit list still references the original full-file length),
-    // fall back to the manifest value so the slider doesn't collapse.
-    const isNativeSuspect = manifestDuration > 0 && nativeDuration > manifestDuration * 1.1;
-    const nextDuration = isNativeSuspect ? manifestDuration : nativeDuration || 0;
-    setDisplayDuration(nextDuration);
+    setDisplayDuration(shownDuration(progress.duration, currentPlaying?.trackLengthSec));
     setDurationTrackId(currentTrackId);
   }, [currentPlaying?.id, progress.duration]);
 
@@ -309,12 +289,9 @@ const AudioControlBar = ({
     };
   }, []);
 
-  const handleSliderSeekComplete = async (valueArray) => {
-    const requested = Array.isArray(valueArray) ? Number(valueArray[0]) : Number(valueArray);
-    if (!Number.isFinite(requested)) {
-      return;
-    }
-
+  // The one seek path, for the slider and the skip buttons alike: the thumb and
+  // clock move at once, and the native player catches up behind them.
+  const seekToPosition = async (requested) => {
     const bounded = sanitizePosition(requested, sliderMax);
     setOptimisticSeekPosition(bounded);
 
@@ -328,6 +305,20 @@ const AudioControlBar = ({
 
     await handleSeek(bounded);
   };
+
+  const handleSliderSeekComplete = async (valueArray) => {
+    const requested = Array.isArray(valueArray) ? Number(valueArray[0]) : Number(valueArray);
+    if (!Number.isFinite(requested)) {
+      return;
+    }
+    await seekToPosition(requested);
+  };
+
+  const isSeekDisabled = !isAudioEnabled || isSeekLoading;
+
+  // From the position on screen, not the native one: that includes a skip
+  // still in flight, so three quick taps move thirty seconds, not ten.
+  const handleSkip = (seconds) => seekToPosition(safePosition + seconds);
 
   // Keep refs updated with latest values
   useEffect(() => {
@@ -790,11 +781,47 @@ const AudioControlBar = ({
               </View>
             </View>
 
+            <View style={styles.progressBar}>
+              {isSeekLoading && (
+                <View style={styles.seekLoadingOverlay} testID="seek-loading-indicator">
+                  <Spinner size="small" color={theme.c.textBrand} />
+                </View>
+              )}
+              <Slider
+                value={safePosition}
+                minimumValue={0}
+                maximumValue={sliderMax}
+                onSlidingComplete={handleSliderSeekComplete}
+                minimumTrackTintColor={sliderMinTrackColor}
+                maximumTrackTintColor={theme.c.surfaceSelected}
+                disabled={isSeekDisabled}
+                trackStyle={styles.sliderTrack}
+                thumbTintColor={sliderMinTrackColor}
+                thumbStyle={styles.sliderThumb}
+              />
+            </View>
+
+            {/* Their own row under the slider, so the slider keeps the full
+              width: beside it, three buttons left it a sliver at the largest
+              display size. */}
             <View style={styles.playbackControls}>
               <Pressable
-                style={styles.playButton}
+                style={styles.transportButton}
+                onPress={() => handleSkip(-SKIP_SECONDS)}
+                disabled={isSeekDisabled}
+                accessibilityRole="button"
+                accessibilityLabel={STRINGS.SKIP_BACK_10}
+                testID="skip-back-button"
+              >
+                <SkipTenIcon direction="back" size={28} color={theme.c.textBrand} />
+              </Pressable>
+              <Pressable
+                style={styles.transportButton}
                 onPress={handlePlayPause}
                 disabled={!isAudioEnabled || isPlayerActionLoading || isBuffering}
+                accessibilityRole="button"
+                accessibilityLabel={isPlaying ? STRINGS.PAUSE : STRINGS.PLAY}
+                testID="play-pause-button"
               >
                 {/* eslint-disable-next-line no-nested-ternary -- loading / pause / play icon states */}
                 {isPlayerActionLoading || isBuffering ? (
@@ -805,39 +832,21 @@ const AudioControlBar = ({
                     style={styles.playButtonLoadingSpinner}
                   />
                 ) : isPlaying ? (
-                  <PauseIcon size={30} color={theme.c.textBrand} />
+                  <PauseIcon size={40} color={theme.c.textBrand} />
                 ) : (
-                  <PlayIcon size={30} color={theme.c.textBrand} />
+                  <PlayIcon size={40} color={theme.c.textBrand} />
                 )}
               </Pressable>
-
-              <View style={styles.progressContainer}>
-                <View style={styles.progressBar}>
-                  {isSeekLoading && (
-                    <View style={styles.seekLoadingOverlay} testID="seek-loading-indicator">
-                      <Spinner size="small" color={theme.c.textBrand} />
-                    </View>
-                  )}
-                  <Slider
-                    value={safePosition}
-                    minimumValue={0}
-                    maximumValue={sliderMax}
-                    onSlidingComplete={handleSliderSeekComplete}
-                    minimumTrackTintColor={sliderMinTrackColor}
-                    maximumTrackTintColor={theme.c.surfaceSelected}
-                    disabled={!isAudioEnabled || isSeekLoading}
-                    trackStyle={{
-                      height: 6,
-                      borderRadius: 3,
-                    }}
-                    thumbTintColor={sliderMinTrackColor}
-                    thumbStyle={{
-                      width: 10,
-                      height: 10,
-                    }}
-                  />
-                </View>
-              </View>
+              <Pressable
+                style={styles.transportButton}
+                onPress={() => handleSkip(SKIP_SECONDS)}
+                disabled={isSeekDisabled}
+                accessibilityRole="button"
+                accessibilityLabel={STRINGS.SKIP_FORWARD_10}
+                testID="skip-forward-button"
+              >
+                <SkipTenIcon direction="forward" size={28} color={theme.c.textBrand} />
+              </Pressable>
             </View>
           </View>
         </View>

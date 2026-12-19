@@ -2,7 +2,16 @@ import { useEffect, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import fetchLRCData from "../../utils/fetchLRC";
 
-const useAudioSyncScroll = (progress, isPlaying, webViewRef, lyricsUrl, seekSyncRequest = null) => {
+// `bani` scopes the line lookup to one bani of a pothi page, where every bani
+// numbers its lines from 1. The single-bani Reader passes none.
+const useAudioSyncScroll = (
+  progress,
+  isPlaying,
+  webViewRef,
+  lyricsUrl,
+  seekSyncRequest = null,
+  bani = null
+) => {
   // Large remote-stream seeks can take 3-5 s for progress.position to reflect
   // the new target. Guard must outlast the worst-case buffering delay.
   const SEEK_PROGRESS_SETTLE_MS = 5000;
@@ -156,6 +165,7 @@ const useAudioSyncScroll = (progress, isPlaying, webViewRef, lyricsUrl, seekSync
         behavior,
         timeout: timeOut,
         isParagraphMode,
+        ...(bani != null ? { bani } : {}),
       };
 
       webViewRef.current.postMessage(JSON.stringify(scrollMessage));

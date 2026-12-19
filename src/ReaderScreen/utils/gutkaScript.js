@@ -191,6 +191,7 @@ const scrollFunc=(e)=> {
     } else if (hasReachedEnd) {
       window.ReactNativeWebView.postMessage("scroll-elementId-null");
     }
+    reportPothiBani(topEl, Date.now() > restoreScrollUntil);
   }
 
   // ── Scroll progress — bridge message on every scroll tick, except during a
@@ -261,6 +262,31 @@ const scrollFunc=(e)=> {
   }
   scrollFunc.y = window.pageYOffset;
 }
+
+// A whole pothi read as one page: each bani is a .pothi-bani section (see
+// loadHTML). The Reader credits each bani's reading separately, so it is told
+// which bani the line at the top of the page belongs to, and — on a scroll the
+// reader made, never a position restore — whether that bani's last line is on
+// screen. Each is posted only when it changes. A single bani has no sections,
+// and nothing is posted.
+let lastPothiBaniId = null;
+let lastPothiEndVisible = null;
+const reportPothiBani = (topEl, isGenuineScroll) => {
+  const section = topEl && topEl.closest ? topEl.closest(".pothi-bani[data-bani]") : null;
+  if (!section) return;
+  const baniId = section.getAttribute("data-bani");
+  if (baniId !== lastPothiBaniId) {
+    lastPothiBaniId = baniId;
+    lastPothiEndVisible = null;
+    window.ReactNativeWebView.postMessage("pothi-bani-" + baniId);
+  }
+  if (!isGenuineScroll) return;
+  const endVisible = section.getBoundingClientRect().bottom <= window.innerHeight;
+  if (endVisible !== lastPothiEndVisible) {
+    lastPothiEndVisible = endVisible;
+    window.ReactNativeWebView.postMessage("pothi-end-" + baniId + "-" + (endVisible ? 1 : 0));
+  }
+};
 
 const getTopmostElementId=()=> {
   const viewportTop = window.pageYOffset;
@@ -367,13 +393,13 @@ const setAutoScroll=()=> {
       const deltaSec = Math.min(deltaMs / 1000, 0.05);
       accumulatedScroll += pxPerSecond * deltaSec;
 
-      if (accumulatedScroll >= 0.5) {
-        const px = accumulatedScroll;
+      if (accumulatedScroll >= 1) {
+        const px = Math.floor(accumulatedScroll);
         // Mark this as a programmatic scroll so scrollFunc doesn't count the
         // resulting scroll event as user activity that would block tap-to-toggle.
         lastAutoScrollTime = Date.now();
         window.scrollBy(0, px);
-        accumulatedScroll = 0;
+        accumulatedScroll -= px;
       }
     }
 
@@ -487,6 +513,64 @@ const resumeAutoScroll = () => {
     setAutoScroll();
   }
 };
+let longPressTimer = null;
+let pressHighlightTimer = null;
+let activePressEl = null;
+let longPressTriggered = false;
+const LONG_PRESS_DURATION_MS = 500;
+const PRESS_HIGHLIGHT_DELAY_MS = 140;
+
+const clearPressHighlight = () => {
+  if (pressHighlightTimer !== null) {
+    clearTimeout(pressHighlightTimer);
+    pressHighlightTimer = null;
+  }
+  if (activePressEl) {
+    activePressEl.classList.remove("tuk-pressing");
+    activePressEl = null;
+  }
+};
+
+const cancelLongPress = () => {
+  if (longPressTimer !== null) {
+    clearTimeout(longPressTimer);
+    longPressTimer = null;
+  }
+  clearPressHighlight();
+};
+
+const cleanText = (el) => {
+  if (!el) return "";
+  const raw = (el.textContent || "").replace(/\\s+/g, " ").trim();
+  return raw.length > 140 ? raw.slice(0, 140) + "..." : raw;
+};
+
+const extractTukPayload = (textItem, pline, target) => {
+  const gurbaniEl =
+    pline ||
+    (textItem &&
+      (textItem.querySelector('[data-type="gurmukhi"]') ||
+        textItem.querySelector(".content-item"))) ||
+    textItem;
+  const gurbaniText = cleanText(gurbaniEl);
+  let translationText = "";
+  // A paragraph's translation is one merged string with no per-verse
+  // boundaries, so none of it can honestly be attributed to a single verse.
+  if (textItem && !pline) {
+    const pressedSub =
+      target && target.closest
+        ? target.closest('[data-type="translation"], [data-type="transliteration"]')
+        : null;
+    if (pressedSub) {
+      translationText = cleanText(pressedSub);
+    } else {
+      const firstSub = textItem.querySelector('[data-type="translation"]');
+      if (firstSub) translationText = cleanText(firstSub);
+    }
+  }
+  return { gurbaniText, translationText };
+};
+
 ${listener}.addEventListener("touchstart", (e)=> {
   // Any touch on the reading area is "activity" — restarts the idle countdown
   // that auto-hides the bars during auto-scroll / audio playback.
@@ -497,10 +581,57 @@ ${listener}.addEventListener("touchstart", (e)=> {
   }
   tapMoved = false;
   scrolledDuringTouch = false;
+  longPressTriggered = false;
+  cancelLongPress();
   tapStartTime = Date.now();
   if (e.touches && e.touches.length > 0) {
     tapStartX = e.touches[0].clientX;
     tapStartY = e.touches[0].clientY;
+  }
+  const target = e.target && e.target.closest ? e.target : null;
+  const textItem = target ? target.closest(".text-item[id]") : null;
+  if (textItem) {
+    // In paragraph mode a Tuk is one verse of the paragraph: the pressed verse,
+    // or the paragraph's first when the press lands outside the Gurmukhi.
+    // Either way it is named by the verse's own row ID, as in line mode.
+    const pline =
+      target.closest(".pline[data-id]") || textItem.querySelector(".pline[data-id]");
+    const pressedEl = pline || textItem;
+    const elementId = pline ? pline.getAttribute("data-id") : textItem.id;
+    const sequence =
+      (pline ? pline.getAttribute("data-pseq") : textItem.getAttribute("data-sequence")) || "";
+    const { gurbaniText, translationText } = extractTukPayload(textItem, pline, target);
+    // Which bani the line is in, when a whole pothi is on the page; null for a
+    // single bani, where the Reader already knows.
+    const pothiSection = textItem.closest(".pothi-bani[data-bani]");
+    const baniId = pothiSection ? pothiSection.getAttribute("data-bani") : null;
+    activePressEl = pressedEl;
+    pressHighlightTimer = setTimeout(() => {
+      pressHighlightTimer = null;
+      if (!tapMoved && !scrolledDuringTouch && activePressEl) {
+        activePressEl.classList.add("tuk-pressing");
+      }
+    }, PRESS_HIGHLIGHT_DELAY_MS);
+    longPressTimer = setTimeout(() => {
+      longPressTimer = null;
+      if (!tapMoved && !scrolledDuringTouch) {
+        longPressTriggered = true;
+        pressedEl.classList.add("tuk-pressing");
+        setTimeout(() => {
+          pressedEl.classList.remove("tuk-pressing");
+        }, 450);
+        window.ReactNativeWebView.postMessage(
+          JSON.stringify({
+            type: "tukLongPress",
+            elementId,
+            baniId,
+            sequence,
+            tukText: gurbaniText,
+            translationText,
+          })
+        );
+      }
+    }, LONG_PRESS_DURATION_MS);
   }
 });
 ${listener}.addEventListener("touchmove", (e)=> {
@@ -510,15 +641,18 @@ ${listener}.addEventListener("touchmove", (e)=> {
     const dy = Math.abs(e.touches[0].clientY - tapStartY);
     if (dx > TAP_MOVE_THRESHOLD || dy > TAP_MOVE_THRESHOLD) {
       tapMoved = true;
+      cancelLongPress();
     }
   }
 });
 ${listener}.addEventListener("touchend", ()=> {
+  cancelLongPress();
   // A tap toggles the bars. It must be: quick, without finger movement, with no
   // scroll event during the touch, and not landing on still-settling momentum
   // (a tap-to-stop-scroll gesture). Any of these means it was a scroll, not a tap.
   const now = Date.now();
   const isTap =
+    !longPressTriggered &&
     !tapMoved &&
     !scrolledDuringTouch &&
     (now - tapStartTime) < 300 &&
@@ -528,7 +662,10 @@ ${listener}.addEventListener("touchend", ()=> {
   }
   resumeAutoScroll();
 });
-${listener}.addEventListener("touchcancel", resumeAutoScroll);
+${listener}.addEventListener("touchcancel", () => {
+  cancelLongPress();
+  resumeAutoScroll();
+});
 
 ${listener}.addEventListener(
   "message",
@@ -536,13 +673,22 @@ ${listener}.addEventListener(
     const message = JSON.parse(event.data);
 
     if (message.hasOwnProperty("bookmark")) {
-      const element = document.getElementById(String(message.bookmark));
+      const bookmarkId = String(message.bookmark);
+      let element = document.getElementById(bookmarkId);
+      let scrollTarget = element;
+      // In paragraph mode a verse inside a paragraph has no element id of its
+      // own; its .pline span carries the row ID instead.
+      if (!element) {
+        scrollTarget = document.querySelector('.pline[data-id="' + bookmarkId + '"]');
+        element = scrollTarget && scrollTarget.closest(".text-item");
+      }
       if(!element){
         return;
       }
-        // Manually scroll to the bookmarked element because location.hash is unreliable inside WebView HTML
-      element.scrollIntoView({
-        behavior: "smooth",
+        // Manually scroll to the bookmarked element because location.hash is unreliable inside WebView HTML.
+        // "instant" lands at once, for a jump made while the page is being resized, which cancels a smooth scroll.
+      scrollTarget.scrollIntoView({
+        behavior: message.behavior === "instant" ? "auto" : "smooth",
         block: "start",
         inline: "nearest"
       });
@@ -551,6 +697,23 @@ ${listener}.addEventListener(
       const sequenceString = sequenceStringNormal ? sequenceStringNormal : sequenceStringParagraph;
       window.ReactNativeWebView.postMessage("sequenceString-" + sequenceString);
       window.ReactNativeWebView.postMessage("hide");
+    }
+    if (Array.isArray(message.bookmarkedTuks)) {
+      var savedSet = new Set(message.bookmarkedTuks.map(String));
+      // A paragraph is marked verse by verse, never as a whole: its own id is
+      // only its first verse's, and marking it would claim every verse in it.
+      var allTuks = document.querySelectorAll(".text-item[id]");
+      for (var bi = 0; bi < allTuks.length; bi += 1) {
+        var el = allTuks[bi];
+        var isParagraph = el.querySelector(".pline[data-id]") !== null;
+        el.classList.toggle("tuk-bookmarked", !isParagraph && savedSet.has(String(el.id)));
+      }
+      var allVerses = document.querySelectorAll(".pline[data-id]");
+      for (var vi = 0; vi < allVerses.length; vi += 1) {
+        var verse = allVerses[vi];
+        verse.classList.toggle("tuk-bookmarked", savedSet.has(verse.getAttribute("data-id")));
+      }
+      return;
     }
     if (message.hasOwnProperty("action") && message.action === "setBottomInset") {
       // Bottom inset so the last line can scroll clear of the audio player / nav
@@ -664,12 +827,18 @@ ${listener}.addEventListener(
       }
       
       let element = null;
-      
+
+      // A pothi holds several banis, each numbering its lines from 1, so the
+      // line is looked for only inside the playing bani's section. A single
+      // bani sends no bani and is searched whole, as before.
+      const baniNumber = parseInt(message.bani, 10);
+      const scope = Number.isInteger(baniNumber) ? '.pothi-bani[data-bani="' + baniNumber + '"] ' : '';
+
       if (isParagraphMode) {
         // Use CSS selector trick with pipe delimiters for instant match
-        element = document.querySelector('[data-sequences*="|' + sequenceNumber + '|"]');
+        element = document.querySelector(scope + '[data-sequences*="|' + sequenceNumber + '|"]');
       } else {
-        element = document.querySelector('[data-sequence="' + sequenceNumber + '"]');
+        element = document.querySelector(scope + '[data-sequence="' + sequenceNumber + '"]');
       }
       
       if (element) {

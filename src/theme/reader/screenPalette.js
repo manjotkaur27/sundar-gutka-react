@@ -146,9 +146,6 @@ export const alphaOf = (value) => {
 const ACCENT_WASH = ["todayFill"];
 export const ACCENT_WASH_ALPHA = 0.18;
 
-// A wash rather than a solid: something dimmed against the page.
-const WASH = ["missedFill"];
-
 // The sheet's own dim. Kept a black wash rather than tinted — a scrim has to
 // work over whatever is behind it, which is any screen in the app.
 const SCRIM = ["scrim"];
@@ -188,7 +185,6 @@ const GROUPS = [
   [RULE, (c) => c.border],
   [RULE_STRONG, (c) => c.borderStrong],
   [HAIRLINE, (c, base) => withAlpha(c.textPrimary, alphaOf(base) ?? HAIRLINE_FALLBACK)],
-  [WASH, (c) => withAlpha(c.textSecondary, 0.35)],
   [SCRIM, (_c, base) => base],
 ];
 

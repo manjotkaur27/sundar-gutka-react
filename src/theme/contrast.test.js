@@ -1,4 +1,5 @@
 import { neutral } from "./palette";
+import { paletteFor } from "./screenPalettes";
 import { dark, light, ROLES } from "./semanticColors";
 
 // Guards the contrast promises the token layer makes. If a colour is edited
@@ -205,5 +206,31 @@ describe("dark theme specifics", () => {
   it("does not reuse the brand navy as body text", () => {
     // The specific bug: navy is a fill colour in dark mode, never a text one.
     expect(dark.textBrand).not.toBe(dark.primary);
+  });
+});
+
+// The Dashboard calendar's Nanakshahi switch sits straight on the Dashboard
+// ground, not on a card: its track takes the Dashboard blue, its thumb is
+// white, the off track is the semantic one, and the label under it is the
+// blue when on and the muted text when off.
+describe.each([
+  ["light", light],
+  ["dark", dark],
+])("Dashboard calendar switch (%s)", (mode, t) => {
+  const p = paletteFor("dashboard", mode);
+
+  it("shows both tracks against the ground", () => {
+    expect(contrast(p.accentBlue, p.screenBg)).toBeGreaterThanOrEqual(AA_NON_TEXT);
+    expect(contrast(t.controlTrackOff, p.screenBg)).toBeGreaterThanOrEqual(AA_NON_TEXT);
+  });
+
+  it("shows the thumb against either track", () => {
+    expect(contrast(t.onPrimary, p.accentBlue)).toBeGreaterThanOrEqual(AA_NON_TEXT);
+    expect(contrast(t.onPrimary, t.controlTrackOff)).toBeGreaterThanOrEqual(AA_NON_TEXT);
+  });
+
+  it("keeps its label readable on and off", () => {
+    expect(contrast(p.accentBlue, p.screenBg)).toBeGreaterThanOrEqual(AA_TEXT);
+    expect(contrast(p.mutedText, p.screenBg)).toBeGreaterThanOrEqual(AA_TEXT);
   });
 });

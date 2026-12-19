@@ -1,7 +1,10 @@
 /* eslint-env jest */
 import fetchStoreVersion from "./storeVersion";
 
-jest.mock("@common/constant", () => ({ __esModule: true, default: { APP_IOS_APP_ID: "431446112" } }));
+jest.mock("@common/constant", () => ({
+  __esModule: true,
+  default: { APP_IOS_APP_ID: "431446112" },
+}));
 jest.mock("@common/firebase/crashlytics", () => ({ logMessage: jest.fn() }));
 
 // The iOS update offer is only as good as this answer: a stale one hides a

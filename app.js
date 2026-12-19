@@ -33,18 +33,17 @@ import ThemeProvider from "./src/common/context/ThemeProvider";
 import useOfflinePlaybackGuard from "./src/common/hooks/useOfflinePlaybackGuard";
 import useOfflineSyncToast from "./src/common/hooks/useOfflineSyncToast";
 import useOnboardingTrigger from "./src/common/hooks/useOnboardingTrigger";
-import usePauseAudioOnExit from "./src/common/hooks/usePauseAudioOnExit";
 import usePothiSync from "./src/common/hooks/usePothiSync";
 import useReminderRearm from "./src/common/hooks/useReminderRearm";
 import useSsoSession from "./src/common/hooks/useSsoSession";
 import useStorageMigration from "./src/common/hooks/useStorageMigration";
-import { firstOpenOnly } from "./src/common/pushRouting";
 import useGlobalDownloadManager from "./src/common/services/globalDownloadManager";
 import useAudioCatalogSync from "./src/common/services/useAudioCatalogSync";
 import toastConfig from "./src/common/toastConfig";
 import { TrackPlayerSetup } from "./src/common/TrackPlayerUtils";
 import Navigation from "./src/navigation";
 import useInAppUpdate from "./src/services/appUpdate/useInAppUpdate";
+import useBaniDbV2Sync from "./src/services/banidbV2/useBaniDbV2Sync";
 import useCustomThemesSync from "./src/services/customThemes/useCustomThemesSync";
 import useDashboardSync from "./src/services/dashboard/useDashboardSync";
 import { reportRecentExits } from "./src/services/diagnostics/exitReasons";
@@ -54,6 +53,7 @@ import useSettingsSync from "./src/services/settings/useSettingsSync";
 import useSyncOutbox from "./src/services/sync/useSyncOutbox";
 import useThemePresets from "./src/services/themePresets/useThemePresets";
 import useRemoteThemesSync from "./src/services/themes/useRemoteThemesSync";
+import useTukBookmarksSync from "./src/services/tukBookmarks/useTukBookmarksSync";
 
 const { store, persistor } = createStore();
 
@@ -75,7 +75,6 @@ const GlobalServices = () => {
   useGlobalDownloadManager();
   useStorageMigration();
   useOfflinePlaybackGuard();
-  usePauseAudioOnExit();
   useOnboardingTrigger();
   useOfflineSyncToast();
   useReminderRearm();
@@ -97,16 +96,20 @@ const GlobalServices = () => {
   // the launch window (see AUDIO_CATALOG_SYNC_DELAY_MS), so it cannot compete
   // with the fresh-install DB seed it used to be blamed for.
   useAudioCatalogSync();
+  // The "BaniDB v2" English, kept on disk while that translation source is on.
+  useBaniDbV2Sync();
   // Account dashboard sync. Mounted HERE and not in DashboardScreen: on that
   // screen both the push and the restore only existed while it was mounted, so
   // signing in anywhere else never got the account's data up or down.
   useDashboardSync();
-  // Account data that syncs per row — pothis and reminders — through the
-  // persisted outbox. Mounted here for the same reason as the dashboard: a
-  // change made on any screen goes up whether or not that screen stays open.
-  // The features register with the sync registry; the outbox drains them.
+  // Account data that syncs per row — pothis, reminders and saved Tuks —
+  // through the persisted outbox. Mounted here for the same reason as the
+  // dashboard: a change made on any screen goes up whether or not that screen
+  // stays open. The features register with the sync registry; the outbox
+  // drains them.
   usePothiSync();
   useRemindersSync();
+  useTukBookmarksSync();
   // Theme Builder themes and their photos, per theme. Registered before the
   // settings so a sync brings a theme in before the setting that applies it.
   useCustomThemesSync();
@@ -220,19 +223,42 @@ const App = () => {
   //
   // The payload is reshaped into the notifee detail that navigateTo reads, so
   // one router serves every source: reminders, app-drawn campaigns and these.
+  // The messageId goes along as the id: on iOS the tap that launched the app
+  // reaches both handlers below, and navigateTo acts on it once.
   useEffect(() => {
     const messaging = getMessaging();
-    // On iOS the tap that launched the app reaches both handlers below.
-    const isFirstOpen = firstOpenOnly();
     const open = (remoteMessage) => {
-      if (remoteMessage && isFirstOpen(remoteMessage)) {
+      if (remoteMessage) {
         resetBadgeCount();
-        navigateTo({ notification: { data: remoteMessage.data } }).catch(logError);
+        navigateTo({
+          notification: { id: remoteMessage.messageId, data: remoteMessage.data },
+        }).catch(logError);
       }
     };
+    const readInitial = () => getInitialNotification(messaging).then(open).catch(logError);
 
-    getInitialNotification(messaging).then(open).catch(logError);
-    return onNotificationOpenedApp(messaging, open);
+    // On Android, React Native Firebase reads the launching tap from the
+    // current Activity, and on a cold start the JS can ask before React Native
+    // has one: it logs "The current activity is not ready", answers null, and
+    // the tap's route is lost. React Native records the Activity in the same
+    // step that makes the app active (ReactContext.onHostResume), so asking
+    // once AppState is active always finds it.
+    let waitForActive = null;
+    if (Platform.OS === "android" && AppState.currentState !== "active") {
+      waitForActive = AppState.addEventListener("change", (state) => {
+        if (state !== "active") return;
+        waitForActive.remove();
+        waitForActive = null;
+        readInitial();
+      });
+    } else {
+      readInitial();
+    }
+    const unsubscribe = onNotificationOpenedApp(messaging, open);
+    return () => {
+      waitForActive?.remove();
+      unsubscribe();
+    };
   }, []);
 
   return (

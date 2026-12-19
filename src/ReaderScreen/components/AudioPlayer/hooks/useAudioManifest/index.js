@@ -6,6 +6,7 @@ import { reconcileDownloads } from "@common/services/audioReconcile";
 import { actions, logError, logNetworkError, STRINGS, useNetwork } from "@common";
 import { fetchRawBaniAudio, selectTracksForBani } from "@service";
 import { getLocalTrackPath, AUDIO_DIRECTORY_PATH } from "../../utils/audioDownloader";
+import mapManifestItems from "../../utils/manifestTracks";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Audio manifest hook — fully backend-driven, offline-capable.
@@ -60,43 +61,10 @@ const useAudioManifest = (baniID) => {
   // still running joins it instead of starting a second one.
   const inFlightRef = useRef(null);
 
-  // Map intermediate manifest items (services/audioApi shape) to the player's
-  // track shape. Artist display names come straight from the backend, which is
-  // authoritative and already returns the canonical names.
-  const mapIntermediateToTracks = (items) => {
-    if (!Array.isArray(items) || items.length === 0) {
-      return [];
-    }
-
-    return items
-      .filter((item) => item != null && item.track_url)
-      .map((item) => {
-        const hasExplicitLyricsUrl = Object.prototype.hasOwnProperty.call(item, "lyrics_url");
-        // eslint-disable-next-line no-nested-ternary -- explicit lyrics_url, else derived from track_url, else null
-        const lyricsUrl = hasExplicitLyricsUrl
-          ? item.lyrics_url
-          : item.track_url
-          ? item.track_url.replace(/\.m4a$/i, ".json")
-          : null;
-
-        return {
-          id: item.track_id,
-          track_id: item.track_id,
-          artistID: item.artist_id,
-          audioUrl: item.track_url,
-          remoteUrl: item.track_url,
-          displayName: item.artist_name,
-          trackLengthSec: item.track_length_seconds,
-          trackSizeMB: item.track_size_mb,
-          lyricsUrl,
-          isLocallyDownloaded: false,
-        };
-      });
-  };
-
   // Resolve the track list for this bani + length from a raw `groups` object.
+  // Artist display names come straight from the backend, which is authoritative.
   const tracksFromGroups = (groups) =>
-    mapIntermediateToTracks(groups ? selectTracksForBani(groups, baniID, baniLength) : []);
+    mapManifestItems(groups ? selectTracksForBani(groups, baniID, baniLength) : []);
 
   // Merge downloaded tracks with remote (catalog) tracks. `registry` is passed
   // in rather than read from the closure because the merge also runs after the

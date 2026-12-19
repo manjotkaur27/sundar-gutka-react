@@ -12,6 +12,7 @@ import * as pothiModel from "./pothi/model";
 import { emptyRemindersSync } from "./reminders/syncModel";
 import { emptySettingsSync, sameValue } from "./settings/syncModel";
 import * as outbox from "./sync/outboxModel";
+import { emptyTukBookmarksSync } from "./tukBookmarks/syncModel";
 
 const createReducer =
   (initialState, handlers) =>
@@ -338,6 +339,14 @@ const isSpanishTranslation = createReducer(false, {
   [actionTypes.TOGGLE_SPANISH_TRANSLATION]: (state, action) => action.value,
 });
 
+const isHindiTranslation = createReducer(false, {
+  [actionTypes.TOGGLE_HINDI_TRANSLATION]: (state, action) => action.value,
+});
+
+const translationSource = createReducer(constant.TRANSLATION_SOURCE_LEGACY, {
+  [actionTypes.SET_TRANSLATION_SOURCE]: (state, action) => action.value,
+});
+
 const isPunjabiTranslation = createReducer(false, {
   [actionTypes.TOGGLE_PUNJABI_TRANSLATION]: (state, action) => action.value,
 });
@@ -348,6 +357,64 @@ const bookmarkPosition = createReducer(0, {
 
 const bookmarkSequenceString = createReducer(null, {
   [actionTypes.SET_BOOKMARK_SEQUENCE_STRING]: (state, action) => action.value,
+});
+
+// User-saved individual Bani Tuk bookmarks, keyed by baniId: { [baniId]: [{ elementId, sequence, tukText, baniId, baniTitle, savedAt }] }
+const tukBookmarks = (state = {}, action) => {
+  switch (action.type) {
+    case actionTypes.ADD_TUK_BOOKMARK: {
+      const item = action.payload;
+      if (!item || !item.baniId || !item.elementId) return state;
+      const key = String(item.baniId);
+      const existing = Array.isArray(state[key]) ? state[key] : [];
+      const filtered = existing.filter((b) => String(b.elementId) !== String(item.elementId));
+      return {
+        ...state,
+        [key]: [item, ...filtered],
+      };
+    }
+    case actionTypes.REMOVE_TUK_BOOKMARK: {
+      const { baniId, elementId } = action.payload || {};
+      if (!baniId || !elementId) return state;
+      const key = String(baniId);
+      const existing = Array.isArray(state[key]) ? state[key] : [];
+      const next = existing.filter((b) => String(b.elementId) !== String(elementId));
+      if (next.length === 0) {
+        const copy = { ...state };
+        delete copy[key];
+        return copy;
+      }
+      return { ...state, [key]: next };
+    }
+    case actionTypes.SET_TUK_BOOKMARKS:
+      return action.payload && typeof action.payload === "object" ? action.payload : state;
+    default:
+      return state;
+  }
+};
+
+// Per-verse sync clocks, tombstones and server bases for the saved Tuks — see
+// tukBookmarks/syncModel. Persisted, and reset with the Tuks themselves on an
+// account switch (USER_DATA_SLICES).
+const tukBookmarksSync = createReducer(emptyTukBookmarksSync(), {
+  [actionTypes.MERGE_TUK_BOOKMARKS_SYNC_META]: (state, action) => {
+    const p = action.payload || {};
+    if (p.replace) return { ...emptyTukBookmarksSync(), ...p.replace };
+    const clocks = { ...state.clocks, ...(p.clocks || {}) };
+    const tombstones = { ...state.tombstones, ...(p.tombstones || {}) };
+    const base = { ...state.base, ...(p.base || {}) };
+    (p.removeTombstones || []).forEach((id) => delete tombstones[id]);
+    (p.removeClocks || []).forEach((id) => {
+      delete clocks[id];
+      delete base[id];
+    });
+    return {
+      clocks,
+      tombstones,
+      base,
+      lastSyncedAt: p.lastSyncedAt ?? state.lastSyncedAt,
+    };
+  },
 });
 
 const isReminders = createReducer(false, {
@@ -482,6 +549,9 @@ const syncOutbox = createReducer(outbox.emptyOutbox(), {
 
 const isHeaderFooter = createReducer(false, {
   [actionTypes.TOGGLE_HEADER_FOOTER]: (state, action) => action.value,
+});
+const isNanakshahiCalendar = createReducer(false, {
+  [actionTypes.TOGGLE_NANAKSHAHI_CALENDAR]: (state, action) => Boolean(action.value),
 });
 
 const isDatabaseUpdateAvailable = createReducer(false, {
@@ -1169,8 +1239,12 @@ const appReducer = combineReducers({
   isEnglishTranslation,
   isPunjabiTranslation,
   isSpanishTranslation,
+  isHindiTranslation,
+  translationSource,
   bookmarkPosition,
   bookmarkSequenceString,
+  tukBookmarks,
+  tukBookmarksSync,
   isReminders,
   reminderBanis,
   reminderSound,
@@ -1190,6 +1264,7 @@ const appReducer = combineReducers({
   savePosition,
   scrollPosition,
   isHeaderFooter,
+  isNanakshahiCalendar,
   isDatabaseUpdateAvailable,
   audioManifest,
   audioCatalog,
@@ -1229,6 +1304,8 @@ const USER_DATA_SLICES = [
   "todaysNitnem",
   "bookmarkPosition",
   "bookmarkSequenceString",
+  // The lines a user saved, synced to their account like their pothis.
+  "tukBookmarks",
   "isReminders",
   "reminderBanis",
   "reminderSound",
@@ -1238,9 +1315,11 @@ const USER_DATA_SLICES = [
   // app to its default theme).
   "savedCustomThemes",
   "customThemeConfig",
-  // The clocks that go with the reminders, and every change of the outgoing
-  // account still waiting to be sent — neither may reach the next account.
+  // The clocks that go with the reminders and the saved Tuks, and every change
+  // of the outgoing account still waiting to be sent — none may reach the next
+  // account.
   "remindersSync",
+  "tukBookmarksSync",
   "settingsSync",
   "customThemesSync",
   "syncOutbox",

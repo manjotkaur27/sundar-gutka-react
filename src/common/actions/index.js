@@ -187,6 +187,14 @@ export const toggleSpanishTranslation = (value) => {
   trackSettingEvent(constant.SPANISH, value);
   return { type: actionTypes.TOGGLE_SPANISH_TRANSLATION, value };
 };
+export const toggleHindiTranslation = (value) => {
+  trackSettingEvent(constant.HINDI_TRANSLATION, value);
+  return { type: actionTypes.TOGGLE_HINDI_TRANSLATION, value };
+};
+export const setTranslationSource = (value) => {
+  trackSettingEvent(constant.TRANSLATION_SOURCE, value);
+  return { type: actionTypes.SET_TRANSLATION_SOURCE, value };
+};
 export const setBookmarkPosition = (value) => {
   trackSettingEvent(constant.BOOKMARKS, value);
   return { type: actionTypes.SET_BOOKMARK_POSITION, value };
@@ -195,6 +203,29 @@ export const setBookmarkPosition = (value) => {
 export const setBookmarkSequenceString = (value) => {
   return { type: actionTypes.SET_BOOKMARK_SEQUENCE_STRING, value };
 };
+
+export const addTukBookmark = (bookmark) => ({
+  type: actionTypes.ADD_TUK_BOOKMARK,
+  payload: bookmark,
+});
+
+export const removeTukBookmark = (baniId, elementId) => ({
+  type: actionTypes.REMOVE_TUK_BOOKMARK,
+  payload: { baniId, elementId },
+});
+
+export const setTukBookmarks = (byBani) => ({
+  type: actionTypes.SET_TUK_BOOKMARKS,
+  payload: byBani,
+});
+
+// Saved Tuk sync bookkeeping — see tukBookmarks/syncModel.
+// patch: { clocks?, tombstones?, base?, removeTombstones?, removeClocks?,
+//          lastSyncedAt?, replace? }
+export const mergeTukBookmarksSyncMeta = (patch) => ({
+  type: actionTypes.MERGE_TUK_BOOKMARKS_SYNC_META,
+  payload: patch,
+});
 export const toggleReminders = (value) => {
   trackSettingEvent(constant.REMINDERS, value);
   return { type: actionTypes.TOGGLE_REMINDERS, value };
@@ -238,6 +269,10 @@ export const setScrollPosition = (value) => {
 export const toggleHeaderFooter = (value) => {
   return { type: actionTypes.TOGGLE_HEADER_FOOTER, value };
 };
+export const toggleNanakshahiCalendar = (value) => ({
+  type: actionTypes.TOGGLE_NANAKSHAHI_CALENDAR,
+  value,
+});
 
 export const toggleDatabaseUpdateAvailable = (value) => {
   return { type: actionTypes.TOGGLE_DATABASE_UPDATE_AVAILABLE, value };
@@ -469,6 +504,7 @@ const readerThemeSeedableToggles = () => ({
   isEnglishTranslation: toggleEnglishTranslation,
   isPunjabiTranslation: togglePunjabiTranslation,
   isSpanishTranslation: toggleSpanishTranslation,
+  isHindiTranslation: toggleHindiTranslation,
 });
 
 // Applies a theme, plus the one-time "seeding" of the display settings a

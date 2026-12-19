@@ -1,4 +1,5 @@
 /* eslint-env jest */
+import { openInAppBrowser } from "./inAppBrowser";
 import { flushPendingNotificationRoute, navigateTo, navigationRef } from "./rootNavigation";
 
 // A reminder tapped while the app is fully closed is reported before the
@@ -12,7 +13,7 @@ jest.mock("@database", () => ({
   getBaniByID: jest.fn(async () => ({ gurmukhiUni: "ਗੁਰ ਮੰਤ੍ਰ" })),
 }));
 jest.mock("./firebase/crashlytics", () => ({ logError: jest.fn(), logMessage: jest.fn() }));
-jest.mock("./inAppBrowser", () => ({ openInAppBrowser: jest.fn() }));
+jest.mock("./inAppBrowser", () => ({ openInAppBrowser: jest.fn(() => Promise.resolve()) }));
 jest.mock("./openAppLink", () => ({ storeUrlsFor: jest.fn() }));
 
 const reminderTap = (id) => ({
@@ -27,6 +28,7 @@ const readerFor = (id) => [
 beforeEach(() => {
   navigationRef.isReady.mockReset();
   navigationRef.navigate.mockReset();
+  openInAppBrowser.mockClear();
   // Nothing held over from the test before.
   navigationRef.isReady.mockReturnValue(true);
   flushPendingNotificationRoute();
@@ -101,5 +103,59 @@ describe("a tapped campaign for a tab", () => {
     navigationRef.isReady.mockReturnValue(true);
     flushPendingNotificationRoute();
     expect(navigationRef.navigate).toHaveBeenCalledWith(...tabFor("Seva"));
+  });
+});
+
+// A tap that launches the app is reported twice: on Android by notifee's
+// background handler and by getInitialNotification, on iOS by both Firebase
+// handlers. Each report carries the notification's id.
+describe("a tap reported twice", () => {
+  const tapWithId = (id, route = "seva") => ({ notification: { id, data: { route } } });
+
+  it("is acted on once", async () => {
+    navigationRef.isReady.mockReturnValue(true);
+    await navigateTo(tapWithId("twice-1"));
+    await navigateTo(tapWithId("twice-1"));
+    expect(navigationRef.navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not stop a different notification", async () => {
+    navigationRef.isReady.mockReturnValue(true);
+    await navigateTo(tapWithId("twice-2"));
+    await navigateTo(tapWithId("twice-3", "dashboard"));
+    expect(navigationRef.navigate).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("a tapped link", () => {
+  const linkTap = (id) => ({
+    notification: { id, data: { route: "url", url: "https://khalisfoundation.org/" } },
+  });
+
+  it("opens straight away when the app is already running", async () => {
+    navigationRef.isReady.mockReturnValue(true);
+    await navigateTo(linkTap("link-1"));
+    expect(openInAppBrowser).toHaveBeenCalledWith("https://khalisfoundation.org/");
+  });
+
+  // The in-app browser needs an Activity, which a cold start has not got yet.
+  it("waits for the app to be up when it launched the app", async () => {
+    navigationRef.isReady.mockReturnValue(false);
+    await navigateTo(linkTap("link-2"));
+    expect(openInAppBrowser).not.toHaveBeenCalled();
+
+    navigationRef.isReady.mockReturnValue(true);
+    flushPendingNotificationRoute();
+    expect(openInAppBrowser).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens once when the launching tap is reported twice", async () => {
+    navigationRef.isReady.mockReturnValue(false);
+    await navigateTo(linkTap("link-3"));
+    await navigateTo(linkTap("link-3"));
+    navigationRef.isReady.mockReturnValue(true);
+    flushPendingNotificationRoute();
+    flushPendingNotificationRoute();
+    expect(openInAppBrowser).toHaveBeenCalledTimes(1);
   });
 });

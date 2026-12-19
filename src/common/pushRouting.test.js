@@ -1,10 +1,11 @@
 /* eslint-env jest */
 import {
+  REPEAT_TAP_WINDOW_MS,
   ROUTE_READER,
   ROUTE_SEVA,
   ROUTE_STORE,
   ROUTE_URL,
-  firstOpenOnly,
+  repeatTapFilter,
   routeForNotification,
 } from "./pushRouting";
 
@@ -56,33 +57,48 @@ describe("routeForNotification", () => {
   });
 });
 
-describe("firstOpenOnly", () => {
-  // iOS hands a tap that launched the app to getInitialNotification and to
-  // onNotificationOpenedApp both; only the first may route.
-  it("lets a message through once, however many handlers report it", () => {
-    const isFirstOpen = firstOpenOnly();
-    const message = { messageId: "0:1764230000000000%abc", data: { route: "url" } };
-    expect(isFirstOpen(message)).toBe(true);
-    expect(isFirstOpen({ ...message })).toBe(false);
+describe("repeatTapFilter", () => {
+  // A tap that launches the app is reported twice: notifee's background
+  // handler and getInitialNotification on Android, both Firebase handlers on
+  // iOS. Only the first report may act.
+  it("passes the first report of a tap and stops the second", () => {
+    const isRepeat = repeatTapFilter();
+    expect(isRepeat("0:1764230000000000%abc", 1000)).toBe(false);
+    expect(isRepeat("0:1764230000000000%abc", 3000)).toBe(true);
   });
 
-  it("lets every different message through", () => {
-    const isFirstOpen = firstOpenOnly();
-    expect(isFirstOpen({ messageId: "a" })).toBe(true);
-    expect(isFirstOpen({ messageId: "b" })).toBe(true);
+  it("passes every different notification", () => {
+    const isRepeat = repeatTapFilter();
+    expect(isRepeat("a", 1000)).toBe(false);
+    expect(isRepeat("b", 1000)).toBe(false);
   });
 
-  it("lets a message with no id through every time, since there is nothing to match", () => {
-    const isFirstOpen = firstOpenOnly();
-    expect(isFirstOpen({ data: { route: "seva" } })).toBe(true);
-    expect(isFirstOpen({ data: { route: "seva" } })).toBe(true);
-    expect(isFirstOpen(undefined)).toBe(true);
+  // A reminder is posted under the same id every day.
+  it("passes the same id again once the window has gone by", () => {
+    const isRepeat = repeatTapFilter();
+    expect(isRepeat("reminder-21", 0)).toBe(false);
+    expect(isRepeat("reminder-21", REPEAT_TAP_WINDOW_MS - 1)).toBe(true);
+    expect(isRepeat("reminder-21", REPEAT_TAP_WINDOW_MS)).toBe(false);
+  });
+
+  it("measures the window from the first report, not the repeat", () => {
+    const isRepeat = repeatTapFilter(100);
+    expect(isRepeat("x", 0)).toBe(false);
+    expect(isRepeat("x", 90)).toBe(true);
+    expect(isRepeat("x", 100)).toBe(false);
+  });
+
+  it("never stops a report with no id, since there is nothing to match", () => {
+    const isRepeat = repeatTapFilter();
+    expect(isRepeat(undefined, 1000)).toBe(false);
+    expect(isRepeat(undefined, 1000)).toBe(false);
+    expect(isRepeat("", 1000)).toBe(false);
   });
 
   it("keeps a separate record per filter", () => {
-    const first = firstOpenOnly();
-    const second = firstOpenOnly();
-    expect(first({ messageId: "a" })).toBe(true);
-    expect(second({ messageId: "a" })).toBe(true);
+    const first = repeatTapFilter();
+    const second = repeatTapFilter();
+    expect(first("a", 1000)).toBe(false);
+    expect(second("a", 1000)).toBe(false);
   });
 });

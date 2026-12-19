@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { View, Pressable, StyleSheet } from "react-native";
+import { View, Pressable } from "react-native";
 import { useDispatch, useSelector } from "react-redux";
 import { Slider } from "@miblanchard/react-native-slider";
 import { useIsFocused } from "@react-navigation/native";
@@ -8,6 +8,7 @@ import { withAlpha } from "@theme/colorUtils";
 import PropTypes from "prop-types";
 import {
   useTheme,
+  useThemedStyles,
   constant,
   actions,
   trackReaderEvent,
@@ -16,36 +17,53 @@ import {
   STRINGS,
 } from "@common";
 
-const localStyles = StyleSheet.create({
+const MIN_SPEED = 1;
+const MAX_SPEED = 100;
+const SPEED_PRESETS = [20, 40, 70, 90, 100];
+
+const clampSpeed = (value) => {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return constant.DEFAULT_SPEED;
+  return Math.min(MAX_SPEED, Math.max(MIN_SPEED, Math.round(num)));
+};
+
+// The play button and the preset pills are drawn smaller than a tap target and
+// reach it through hitSlop: `space.xxl` (32) plus `space.sm` (8) either side is
+// 48, `layout.touchTarget`. The presets' slop above lands in the gap between
+// the two rows, so it never takes a touch meant for the slider.
+const createStyles = (theme) => ({
   outerContainer: {
     width: "100%",
     maxWidth: 500,
-    borderRadius: 24,
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 8,
+    borderRadius: theme.radii.lg,
+    paddingHorizontal: theme.space.md,
+    paddingVertical: theme.space.sm,
+    ...theme.elevation.raised,
   },
-  row: {
+  mainRow: {
     flexDirection: "row",
     alignItems: "center",
-    height: 48,
+    gap: theme.space.sm,
+  },
+  playPauseButton: {
+    width: theme.space.xxl,
+    height: theme.space.xxl,
+    borderRadius: theme.radii.pill,
+    alignItems: "center",
+    justifyContent: "center",
   },
   sliderWrapper: {
     flex: 1,
-    marginHorizontal: 16,
     justifyContent: "center",
   },
   sliderTrack: {
-    height: 2,
-    borderRadius: 1,
+    height: 3,
+    borderRadius: 1.5,
   },
   sliderThumb: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
     // No shadow, and the fill comes from the theme at the call site.
     //
     // The dot and the filled track are the SAME white (`c.onPrimary`), but a
@@ -54,10 +72,29 @@ const localStyles = StyleSheet.create({
     // either — the bar behind it is one solid fill.
   },
   currentValueText: {
-    fontSize: 16,
-    fontWeight: "normal",
-    minWidth: 36,
-    textAlign: "right",
+    fontSize: theme.typography.sizes.md,
+    fontWeight: "600",
+    minWidth: theme.space.xl,
+    textAlign: "center",
+  },
+  presetsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: theme.space.sm,
+    marginTop: theme.space.sm,
+  },
+  presetPill: {
+    flex: 1,
+    minHeight: theme.space.xxl,
+    paddingVertical: theme.space.xs,
+    borderRadius: theme.radii.md,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  presetText: {
+    fontSize: theme.typography.sizes.sm,
+    fontWeight: "600",
   },
 });
 
@@ -68,6 +105,7 @@ const AutoScrollComponent = ({
   onActivity = undefined,
 }) => {
   const { theme } = useTheme();
+  const localStyles = useThemedStyles(createStyles);
   const isFocused = useIsFocused();
   const [isPaused, togglePaused] = useState(true);
   const isAutoScroll = useSelector((state) => state.isAutoScroll);
@@ -80,11 +118,12 @@ const AutoScrollComponent = ({
   // choice forward: this bani's own value if it had one, else whatever was
   // last chosen anywhere. Nothing writes it any more.
   const legacySpeeds = useSelector((state) => state.autoScrollSpeedObj) ?? {};
-  const savedSpeed =
+  const savedSpeed = clampSpeed(
     autoScrollSpeed ??
-    legacySpeeds[shabadID] ??
-    Object.values(legacySpeeds).pop() ??
-    constant.DEFAULT_SPEED;
+      legacySpeeds[shabadID] ??
+      Object.values(legacySpeeds).pop() ??
+      constant.DEFAULT_SPEED
+  );
 
   const [sliderValue, setSliderValue] = useState(savedSpeed);
   const dispatch = useDispatch();
@@ -130,7 +169,7 @@ const AutoScrollComponent = ({
 
   const handleSlidingComplete = useCallback(
     (valueArr) => {
-      const val = Math.floor(valueArr[0]);
+      const val = clampSpeed(valueArr[0]);
       dispatch(actions.setAutoScrollSpeed(val));
       trackReaderEvent("autoScrollSpeed", val);
       onActivity?.();
@@ -148,46 +187,46 @@ const AutoScrollComponent = ({
     onActivity?.();
   }, [onActivity]);
 
+  const handleSelectPreset = useCallback(
+    (preset) => {
+      const val = clampSpeed(preset);
+      setSliderValue(val);
+      dispatch(actions.setAutoScrollSpeed(val));
+      trackReaderEvent("autoScrollSpeed", val);
+      onActivity?.();
+    },
+    [dispatch, onActivity]
+  );
+
   const barBg = theme.c.primary;
   const textColor = theme.c.onPrimary;
+  const presetSlop = { top: theme.space.sm, bottom: theme.space.sm };
 
   return (
-    <View
-      style={[localStyles.outerContainer, { backgroundColor: barBg, shadowColor: theme.c.shadow }]}
-    >
-      <View style={localStyles.row}>
-        {/* Play/Pause */}
-        <Pressable
-          onPress={isPaused ? handlePlay : handlePause}
-          hitSlop={8}
-          accessibilityLabel={isPaused ? STRINGS.AUTO_SCROLL_PLAY : STRINGS.AUTO_SCROLL_PAUSE}
-        >
-          <Icon name={isPaused ? "play-arrow" : "pause"} color={textColor} size={24} />
-        </Pressable>
+    <View style={[localStyles.outerContainer, { backgroundColor: withAlpha(barBg, 0.94) }]}>
+      <View style={localStyles.mainRow}>
+        <CustomText style={[localStyles.currentValueText, { color: textColor }]}>
+          {sliderValue}
+        </CustomText>
 
         {/* Slider */}
         <View style={localStyles.sliderWrapper}>
           <Slider
             value={sliderValue}
-            minimumValue={1}
-            maximumValue={100}
+            minimumValue={MIN_SPEED}
+            maximumValue={MAX_SPEED}
             step={1}
             onValueChange={(val) => {
-              setSliderValue(Math.floor(val[0]));
+              setSliderValue(clampSpeed(val[0]));
               onActivity?.();
             }}
             onSlidingComplete={handleSlidingComplete}
             thumbStyle={localStyles.sliderThumb}
             // The library's own prop, NOT a backgroundColor in `thumbStyle`.
-
             // It renders the thumb as { backgroundColor: thumbTintColor, ...thumbStyle },
-
             // so an ARRAY passed as thumbStyle spreads to { 0: ..., 1: ... } and the
-
             // colour inside it is silently dropped — leaving the default #343434,
-
             // which is why the dot stayed blackish grey.
-
             thumbTintColor={textColor}
             trackStyle={localStyles.sliderTrack}
             minimumTrackTintColor={textColor}
@@ -195,10 +234,47 @@ const AutoScrollComponent = ({
           />
         </View>
 
-        {/* Current Speed Value */}
-        <CustomText style={[localStyles.currentValueText, { color: textColor }]}>
-          {sliderValue}
-        </CustomText>
+        {/* Play/Pause */}
+        <Pressable
+          onPress={isPaused ? handlePlay : handlePause}
+          hitSlop={theme.layout.hitSlop}
+          style={[
+            localStyles.playPauseButton,
+            { backgroundColor: withAlpha(theme.c.onPrimary, 0.16) },
+          ]}
+          accessibilityLabel={isPaused ? STRINGS.AUTO_SCROLL_PLAY : STRINGS.AUTO_SCROLL_PAUSE}
+        >
+          <Icon name={isPaused ? "play-arrow" : "pause"} color={textColor} size={20} />
+        </Pressable>
+      </View>
+
+      {/* Quick Presets */}
+      <View style={localStyles.presetsRow}>
+        {SPEED_PRESETS.map((preset) => {
+          const isActive = sliderValue === preset;
+          return (
+            <Pressable
+              key={preset}
+              onPress={() => handleSelectPreset(preset)}
+              hitSlop={presetSlop}
+              style={[
+                localStyles.presetPill,
+                {
+                  backgroundColor: isActive ? textColor : withAlpha(theme.c.onPrimary, 0.14),
+                },
+              ]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: isActive }}
+              accessibilityLabel={STRINGS.formatString(STRINGS.AUTO_SCROLL_SPEED_PRESET, {
+                speed: preset,
+              })}
+            >
+              <CustomText style={[localStyles.presetText, { color: isActive ? barBg : textColor }]}>
+                {preset}
+              </CustomText>
+            </Pressable>
+          );
+        })}
       </View>
     </View>
   );

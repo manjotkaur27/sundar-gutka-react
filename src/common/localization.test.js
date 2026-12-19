@@ -12,12 +12,12 @@ const SUPPORTED = ["en-US", "hi", "pa", "fr", "it", "es"];
 // Strings rendered by the dashboard month calendar and its month/year picker.
 const CALENDAR_KEYS = [
   "NO_ACTIVITY",
-  "NO_ACTIVITY_MONTH",
   "DAYS_THIS_MONTH",
   "DAY_THIS_MONTH",
+  "PREVIOUS_MONTH",
+  "NEXT_MONTH",
   "LESS",
   "MORE",
-  "MISSED",
 ];
 
 const source = fs.readFileSync(path.join(__dirname, "localization.js"), "utf8");
@@ -93,11 +93,28 @@ describe("localization parity", () => {
     });
   });
 
-  it("does not leave a translation identical to the English placeholder", () => {
-    // NO_ACTIVITY_MONTH is newly added; catch a copy-paste that skipped a language.
-    const english = valueOf(blockFor("en-US"), "NO_ACTIVITY_MONTH");
-    SUPPORTED.filter((l) => l !== "en-US").forEach((lang) => {
-      expect(valueOf(blockFor(lang), "NO_ACTIVITY_MONTH")).not.toBe(english);
+  // STRINGS.formatString fills {name} placeholders by name; a translation that
+  // drops or renames one shows the literal braces, or loses the value.
+  describe("formatString placeholders", () => {
+    const placeholders = (value) =>
+      [...(value || "").matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+    const english = blockFor("en-US");
+    const withPlaceholders = [...keysOf(english)].filter(
+      (key) => placeholders(valueOf(english, key)).length > 0
+    );
+
+    it("covers the Reader's pothi and auto-scroll labels", () => {
+      expect(withPlaceholders).toEqual(
+        expect.arrayContaining(["PREVIOUS_BANI", "NEXT_BANI", "AUTO_SCROLL_SPEED_PRESET"])
+      );
+    });
+
+    describe.each(SUPPORTED.filter((l) => l !== "en-US"))("%s", (lang) => {
+      it.each(withPlaceholders)("keeps the placeholders of %s", (key) => {
+        expect(placeholders(valueOf(blockFor(lang), key))).toEqual(
+          placeholders(valueOf(english, key))
+        );
+      });
     });
   });
 });

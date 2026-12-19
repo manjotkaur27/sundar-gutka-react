@@ -256,5 +256,35 @@ const createStyles = (theme) => ({
     // The filled portion, on the same accent as the track behind it.
     backgroundColor: withAlpha(theme.c.accent, 0.5),
   },
+  // Previous / Next Bani for a bani opened from a pothi. Each button takes at
+  // most half the row, so two long titles wrap instead of overlapping.
+  pothiNavRow: {
+    position: "absolute",
+    left: theme.space.lg,
+    right: theme.space.lg,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: theme.space.sm,
+  },
+  pothiNavPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexShrink: 1,
+    maxWidth: "50%",
+    minHeight: theme.layout.touchTarget,
+    gap: theme.space.xs,
+    backgroundColor: theme.c.primary,
+    paddingHorizontal: theme.space.md,
+    paddingVertical: theme.space.sm,
+    borderRadius: theme.radii.pill,
+    ...theme.elevation.raised,
+  },
+  pothiNavText: {
+    flexShrink: 1,
+    color: theme.c.onPrimary,
+    fontSize: theme.typography.sizes.sm,
+    fontWeight: "600",
+  },
 });
 export default createStyles;

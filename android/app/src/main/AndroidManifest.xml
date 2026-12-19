@@ -62,6 +62,18 @@
             </intent-filter>
         </activity>
 
+        <!-- The in-app browser (react-native-inappbrowser-reborn) opens every
+             Custom Tab through this invisible helper activity. The library
+             declares it with no theme, so it inherited AppTheme's opaque light
+             window: a back SWIPE out of the browser revealed it as a blank grey
+             screen (Android's predictive-back preview) before the app slid back
+             in. Translucent, the preview shows the screen the browser was opened
+             from instead. The close (X) button never showed it, because it
+             finishes the tab without a gesture preview. -->
+        <activity android:name="com.proyecto26.inappbrowser.ChromeTabsManagerActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <activity android:name=".SplashActivity" android:exported="true" android:theme="@style/SplashTheme" android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

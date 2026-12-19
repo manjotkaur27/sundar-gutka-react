@@ -1,4 +1,5 @@
 import { Image, Platform } from "react-native";
+import { withAlpha } from "@theme/colorUtils";
 import { placementCss } from "@theme/reader/pictureLayout";
 import { constant } from "@common";
 import script from "./gutkaScript";
@@ -302,6 +303,59 @@ const htmlTemplate = (
     }
     .pline.sync-enlarged {
       font-size: 125% !important;
+    }
+    .text-item.pauri-end {
+      margin-bottom: 1.1em;
+    }
+    /* Read Pothi: each bani is a section opened by its name between two
+       ornaments (loadHTML). The name takes the theme's heading colour, the one
+       Gurbani headings already use, at the size the divider sets. */
+    .pothi-bani-heading {
+      margin: 0;
+      padding: 0.2em;
+      font-size: inherit;
+      text-align: center;
+      font-weight: normal;
+      font-family: '${constant.BALOO_PAAJI_SEMI_BOLD}', '${constant.BALOO_PAAJI}';
+      color: var(--gurbani-heading);
+    }
+    .text-item {
+      border-radius: 8px;
+      transition: background-color 160ms ease, box-shadow 160ms ease;
+    }
+    /* A saved Tuk: a tint behind the line and a bar beside it. The bar is drawn
+       outside the line's box, so marking a line never moves its text. */
+    .text-item.tuk-bookmarked {
+      position: relative;
+      background-color: ${withAlpha(readerTheme.text.gurbani.color, 0.14)};
+    }
+    .text-item.tuk-bookmarked::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: -6px;
+      width: 3px;
+      border-radius: 2px;
+      background-color: var(--gurbani);
+    }
+    /* A saved verse inside a paragraph is an inline span that may wrap, so a
+       bar beside a box cannot mark it: each wrapped fragment gets the tint and
+       a ring in the Gurbani colour, which takes no layout space. */
+    .pline.tuk-bookmarked {
+      background-color: ${withAlpha(readerTheme.text.gurbani.color, 0.14)};
+      box-shadow: 0 0 0 1px var(--gurbani);
+    }
+    .pline.tuk-bookmarked,
+    .pline.tuk-pressing {
+      border-radius: 4px;
+      -webkit-box-decoration-break: clone;
+      box-decoration-break: clone;
+    }
+    .text-item.tuk-pressing,
+    .pline.tuk-pressing {
+      background-color: ${withAlpha(readerTheme.text.gurbani.color, 0.24)};
+      box-shadow: 0 0 0 1px ${withAlpha(readerTheme.text.gurbani.color, 0.5)};
     }
     .center{
       text-align:center

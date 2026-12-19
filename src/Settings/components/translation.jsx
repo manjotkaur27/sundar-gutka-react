@@ -4,6 +4,7 @@ import {
   toggleEnglishTranslation,
   togglePunjabiTranslation,
   toggleSpanishTranslation,
+  toggleHindiTranslation,
 } from "@common/actions";
 import { STRINGS } from "@common";
 import { Row, Sheet } from "../../common/components/ui";
@@ -21,6 +22,7 @@ const TranslationComponent = () => {
   const isEnglishTranslation = useSelector((state) => state.isEnglishTranslation);
   const isSpanishTranslation = useSelector((state) => state.isSpanishTranslation);
   const isPunjabiTranslation = useSelector((state) => state.isPunjabiTranslation);
+  const isHindiTranslation = useSelector((state) => state.isHindiTranslation);
 
   const options = [
     {
@@ -41,6 +43,12 @@ const TranslationComponent = () => {
       value: isSpanishTranslation,
       action: toggleSpanishTranslation,
     },
+    {
+      key: "hi",
+      title: STRINGS.hi_translations,
+      value: isHindiTranslation,
+      action: toggleHindiTranslation,
+    },
   ];
 
   const selectedCount = options.filter((item) => item.value).length;
@@ -55,6 +63,7 @@ const TranslationComponent = () => {
     if (isEnglishTranslation) dispatch(toggleEnglishTranslation(false));
     if (isPunjabiTranslation) dispatch(togglePunjabiTranslation(false));
     if (isSpanishTranslation) dispatch(toggleSpanishTranslation(false));
+    if (isHindiTranslation) dispatch(toggleHindiTranslation(false));
     setIsVisible(false);
   };
 

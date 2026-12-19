@@ -191,6 +191,7 @@ const ALLOWED_SHAPE = {
     isEnglishTranslation: true,
     isPunjabiTranslation: true,
     isSpanishTranslation: true,
+    isHindiTranslation: true,
   },
 };
 

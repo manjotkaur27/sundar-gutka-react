@@ -55,25 +55,40 @@ export const routeForNotification = (data) => {
   return null;
 };
 
+/** How long after a tap a second report of the same notification is the same tap. */
+export const REPEAT_TAP_WINDOW_MS = 60 * 1000;
+
 /**
- * A filter that lets each opened push message through once, by its messageId.
+ * A filter that recognises a second report of the same tap, by notification id.
  *
- * On iOS a tap that launches the app from closed reaches BOTH Firebase
- * handlers: React Native Firebase stores it for getInitialNotification and
- * also emits it as "opened", queuing that event until onNotificationOpenedApp
- * is listening (RNFBMessaging+UNUserNotificationCenter.m, RNFBRCTEventEmitter.m).
- * Routed twice, a `url` campaign opens the in-app browser and then, because a
- * second one cannot be presented over the first, Safari as well. A message
- * without an id is let through: there is nothing to match it by.
+ * One tap can reach the app twice when it launches the app from closed:
+ *   - Android, a notification the app posted (a reminder, or a campaign shown
+ *     through notifee): notifee hands the press to the background handler in
+ *     index.js AND returns it from getInitialNotification.
+ *   - iOS, a push: React Native Firebase stores the tap for
+ *     getInitialNotification and also emits it as "opened", queuing that event
+ *     until onNotificationOpenedApp is listening
+ *     (RNFBMessaging+UNUserNotificationCenter.m, RNFBRCTEventEmitter.m).
+ * Acted on twice, a `url` campaign opens the browser twice.
+ *
+ * Both reports carry the same id (notifee's notification id, or the push's
+ * messageId) and arrive within seconds of each other. A window rather than a
+ * permanent record, because a reminder keeps its id from one day to the next
+ * (notifications.reminderNotificationId) and tomorrow's tap must still open.
+ * A report without an id is never a repeat: there is nothing to match it by.
+ *
+ * @returns {(id: string|undefined, now?: number) => boolean} true for a repeat
  */
-export const firstOpenOnly = () => {
-  const opened = new Set();
-  return (remoteMessage) => {
-    const id = remoteMessage?.messageId;
-    if (!id) return true;
-    if (opened.has(id)) return false;
-    opened.add(id);
-    return true;
+export const repeatTapFilter = (windowMs = REPEAT_TAP_WINDOW_MS) => {
+  const seen = new Map();
+  return (id, now = Date.now()) => {
+    if (!id) return false;
+    seen.forEach((at, key) => {
+      if (now - at >= windowMs) seen.delete(key);
+    });
+    if (seen.has(id)) return true;
+    seen.set(id, now);
+    return false;
   };
 };
 

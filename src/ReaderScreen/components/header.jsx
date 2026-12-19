@@ -16,8 +16,8 @@ const HIDDEN_OFFSET_FALLBACK = 120;
 const Header = ({
   title,
   handleBackPress,
-  handleBookmarkPress,
-  handleAddToPothiPress,
+  handleBookmarkPress = null,
+  handleAddToPothiPress = null,
   isHeader,
 }) => {
   const styles = useThemedStyles(createStyles);
@@ -49,6 +49,10 @@ const Header = ({
   // sides being EQUAL, and this side now holds two icons whose combined width
   // depends on the device's font scale, so it cannot be a constant.
   const [actionsWidth, setActionsWidth] = useState(0);
+  // And the leading slot's, for the trailing one's floor: with no actions (a
+  // pothi read whole) the back arrow is the wider side, and the title would sit
+  // off centre by its width.
+  const [backWidth, setBackWidth] = useState(0);
   // Same reasoning applied to the hide distance: measured, not assumed. Until
   // the first onLayout lands there is nothing to measure, so fall back to the
   // constant this used to hardcode.
@@ -72,11 +76,14 @@ const Header = ({
   // Filing sits to the LEFT of bookmarks — it acts on the bani in front of you,
   // where bookmarks navigates away, and the destination-changing control stays
   // in the corner it has always been in.
+  //
+  // Each is shown only when the Reader hands over its handler: a pothi read
+  // whole is not one bani, so it has neither.
   const headerRight = () => (
     <>
       {/* Hidden with the feature off — filing a bani needs somewhere to file
           it to, and there are no user pothis then. See constant.POTHI_ENABLED. */}
-      {constant.POTHI_ENABLED && (
+      {constant.POTHI_ENABLED && handleAddToPothiPress && (
         <Pressable
           onPress={() => {
             handleAddToPothiPress();
@@ -92,16 +99,18 @@ const Header = ({
           <PlusIcon size={26} color={headerForeground} />
         </Pressable>
       )}
-      <Pressable
-        onPress={() => {
-          handleBookmarkPress();
-        }}
-        accessibilityRole="button"
-        accessibilityLabel={STRINGS.bookmarks}
-        hitSlop={layout.hitSlop}
-      >
-        <BookmarkIcon size={25} color={headerForeground} />
-      </Pressable>
+      {handleBookmarkPress && (
+        <Pressable
+          onPress={() => {
+            handleBookmarkPress();
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={STRINGS.bookmarks}
+          hitSlop={layout.hitSlop}
+        >
+          <BookmarkIcon size={25} color={headerForeground} />
+        </Pressable>
+      )}
     </>
   );
 
@@ -172,7 +181,12 @@ const Header = ({
         <View style={[styles.headerWrapper, { minHeight: layout.header.minHeight }]}>
           {/* Given the trailing slot's measured width as a floor, so the two
               sides are equal and the title lands on the screen's centre. */}
-          <View style={[styles.headerLeft, { minWidth: actionsWidth }]}>{headerLeft()}</View>
+          <View
+            style={[styles.headerLeft, { minWidth: actionsWidth }]}
+            onLayout={(e) => setBackWidth(e.nativeEvent.layout.width)}
+          >
+            {headerLeft()}
+          </View>
           <View style={styles.headerCenter}>
             {/* Header chrome, so the header face — NOT the user's bani font.
                 The title is the Unicode name, which Baloo renders correctly. */}
@@ -181,7 +195,7 @@ const Header = ({
             </CustomText>
           </View>
           <View
-            style={styles.headerRight}
+            style={[styles.headerRight, { minWidth: backWidth }]}
             onLayout={(e) => setActionsWidth(e.nativeEvent.layout.width)}
           >
             {headerRight()}
@@ -201,9 +215,10 @@ const Header = ({
 Header.propTypes = {
   title: PropTypes.string.isRequired,
   handleBackPress: PropTypes.func.isRequired,
-  handleBookmarkPress: PropTypes.func.isRequired,
-  /** Opens the add-to-pothi sheet, or sends a signed-out user to Settings. */
-  handleAddToPothiPress: PropTypes.func.isRequired,
+  /** Opens the bani's bookmarks. Null hides the button. */
+  handleBookmarkPress: PropTypes.func,
+  /** Opens the add-to-pothi sheet. Null hides the button. */
+  handleAddToPothiPress: PropTypes.func,
   isHeader: PropTypes.bool.isRequired,
 };
 export default Header;

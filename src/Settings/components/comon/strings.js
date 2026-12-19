@@ -67,6 +67,11 @@ export const getVishraamSource = (strings) => [
   { key: "sttm2", title: strings.sttm2 },
 ];
 
+export const getTranslationSource = (strings) => [
+  { key: constant.TRANSLATION_SOURCE_LEGACY, title: strings.banidb_legacy },
+  { key: constant.TRANSLATION_SOURCE_V2, title: strings.banidb_v2 },
+];
+
 export const getReminderSound = (strings) => [
   {
     key: "default",

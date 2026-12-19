@@ -167,8 +167,6 @@ const dashboard = {
     /** The thumb was a fixed white disc with a hairline, in both themes. */
     switchOnThumb: white,
     switchThumbBorder: "rgba(0,0,0,0.1)",
-    /** The dashed "missed day" ring — equally faint on the light and dark card. */
-    missedFill: "rgba(150, 150, 150, 0.12)",
     /**
      * The week chart's bars. Pre-overhaul this was its own brighter blue
      * (#006bde); it is the brand navy now so the chart matches the nav bar and
@@ -254,7 +252,6 @@ const dashboard = {
     /** The thumb was a fixed white disc with a hairline, in both themes. */
     switchOnThumb: white,
     switchThumbBorder: "rgba(0,0,0,0.1)",
-    missedFill: "rgba(150, 150, 150, 0.12)",
     chartBar: "#429aff",
     chartBarInactive: "rgba(85,141,231,0.25)",
     ringTrack: "rgba(255,255,255,0.12)",

@@ -133,7 +133,8 @@ export const getShabadFromID = async (
   isLarivarAssist,
   isParagraphMode,
   isVishraam,
-  padcched
+  padcched,
+  englishOverride = null
 ) => {
   let baniLength;
   switch (length) {
@@ -173,6 +174,7 @@ export const getShabadFromID = async (
               let englishTranslation = "";
               let punjabiTranslation = "";
               let spanishTranslation = "";
+              let hindiTranslation = "";
               let paragraphSequences = [];
 
               for (let i = 0; i < len; i += 1) {
@@ -219,9 +221,14 @@ export const getShabadFromID = async (
                 const translit = Transliterations
                   ? getTranslitText(Transliterations, language) || " "
                   : "";
-                const English = getTranslation("en", "bdb");
+                // A v2 English line replaces the legacy one for that line only;
+                // a line v2 has no text for keeps its legacy English.
+                const English = englishOverride?.[ID] || getTranslation("en", "bdb");
                 const Punjabi = getTranslation("pu", "bdb");
                 const Spanish = getTranslation("es", "sn");
+                // Sahib Singh's Hindi (`ss`): the translation SikhiToTheMax shows
+                // as Hindi. `sts` is a different translator's.
+                const Hindi = getTranslation("hi", "ss");
 
                 // Padched settings for Chopayi Sahib and Rehraas Sahib
                 if (
@@ -261,6 +268,7 @@ export const getShabadFromID = async (
                         englishTranslations: englishTranslation,
                         punjabiTranslations: punjabiTranslation,
                         spanishTranslations: spanishTranslation,
+                        hindiTranslations: hindiTranslation,
                         header: paragraphHeader,
                         sequences: paragraphSequences, // Add sequence information
                       });
@@ -273,22 +281,27 @@ export const getShabadFromID = async (
                     // WebView's sync-scroll needs them to enlarge/center just the
                     // sung line (.pline[data-pseq]) instead of the whole paragraph.
                     // Gurmukhi only — transliteration/translations never enlarge.
-                    gurmukhi = `<span class="pline" data-pseq="${Seq}">${curGurmukhi}</span>`;
-                    gurmukhiUni = `<span class="pline" data-pseq="${Seq}">${curGurmukhiUni}</span>`;
+                    // data-id is the verse's row ID — the same id the verse has as
+                    // its own .text-item in line mode — so a saved Tuk names one
+                    // verse whichever mode it was saved or is read in.
+                    gurmukhi = `<span class="pline" data-pseq="${Seq}" data-id="${ID}">${curGurmukhi}</span>`;
+                    gurmukhiUni = `<span class="pline" data-pseq="${Seq}" data-id="${ID}">${curGurmukhiUni}</span>`;
                     transliteration = translit;
                     englishTranslation = English;
                     punjabiTranslation = Punjabi;
                     spanishTranslation = Spanish;
+                    hindiTranslation = Hindi;
                     prevParagraph = Paragraph;
                     paragraphSequences = [Seq]; // Start new sequence array with first verse ID
                   } else {
                     const space = isLarivar ? "" : " ";
-                    gurmukhi += `${space}<span class="pline" data-pseq="${Seq}">${curGurmukhi}</span>`;
-                    gurmukhiUni += `${space}<span class="pline" data-pseq="${Seq}">${curGurmukhiUni}</span>`;
+                    gurmukhi += `${space}<span class="pline" data-pseq="${Seq}" data-id="${ID}">${curGurmukhi}</span>`;
+                    gurmukhiUni += `${space}<span class="pline" data-pseq="${Seq}" data-id="${ID}">${curGurmukhiUni}</span>`;
                     transliteration += ` ${translit}`;
                     englishTranslation += ` ${English}`;
                     punjabiTranslation += ` ${Punjabi}`;
                     spanishTranslation += ` ${Spanish}`;
+                    hindiTranslation += ` ${Hindi}`;
                     paragraphSequences.push(Seq); // Add this verse's ID to sequences
                   }
 
@@ -301,6 +314,7 @@ export const getShabadFromID = async (
                       englishTranslations: englishTranslation,
                       punjabiTranslations: punjabiTranslation,
                       spanishTranslations: spanishTranslation,
+                      hindiTranslations: hindiTranslation,
                       header: paragraphHeader,
                       sequences: paragraphSequences, // Add sequence information
                     });
@@ -314,8 +328,10 @@ export const getShabadFromID = async (
                     englishTranslations: English,
                     punjabiTranslations: Punjabi,
                     spanishTranslations: Spanish,
+                    hindiTranslations: Hindi,
                     header,
                     sequence: Seq,
+                    paragraph: Paragraph,
                   });
                 }
               }

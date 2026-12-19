@@ -185,6 +185,10 @@ const buildConfig = (dyn, source = "network", lang = "en") => ({
   amounts: Array.isArray(dyn?.amounts) && dyn.amounts.length ? dyn.amounts : FILLER_CONFIG.amounts,
   amountPresets:
     dyn?.amountPresets && typeof dyn.amountPresets === "object" ? dyn.amountPresets : {},
+  // v2 full HTML documents by theme id, or null (nothing fetched yet, or a
+  // cache entry written by an older build) — the Seva screen then renders its
+  // bundled document.
+  html: dyn?.html && typeof dyn.html === "object" ? dyn.html : null,
   // Only let the backend control the dot once we actually have a response.
   showSevaDot: dyn ? (dyn.redDot ?? 0) > 0 : FILLER_CONFIG.showSevaDot,
   // Real count for the numbered-badge UI (0 none / 1 plain dot / 2+ shows the
@@ -259,9 +263,11 @@ const langToApi = (lang) => {
 export const getSevaConfig = async (langInput) => {
   const apiLang = langToApi(langInput);
   const cached = await readCache(apiLang);
-  const url = constant.SEVA_CONFIG_API_URL;
+  // v2: the page arrives as full HTML documents per theme (`html`); every
+  // other field is v1's, so the dot, currency and cache below are unchanged.
+  const url = constant.SEVA_WEB_CONFIG_API_URL;
   try {
-    if (!url) throw new Error("SEVA_CONFIG_API_URL not set");
+    if (!url) throw new Error("SEVA_WEB_CONFIG_API_URL not set");
     // Send the version the user has SEEN (not merely the last one fetched): the
     // backend returns redDot = currentVersion − seenVersion, so the dot stays up
     // until the user opens the Seva page (markSevaSeen). A background refetch by
@@ -279,6 +285,9 @@ export const getSevaConfig = async (langInput) => {
       content: resp?.content,
       amounts: resp?.amounts,
       amountPresets: resp?.amountPresets,
+      // Full HTML documents keyed by theme id. Cached with the rest, so an
+      // offline visit replays the last page the server sent.
+      html: resp?.html && typeof resp.html === "object" ? resp.html : null,
     };
     latestVersion = Number(resp?.version) || 0;
     cachedPayment = resp?.payment ?? null;

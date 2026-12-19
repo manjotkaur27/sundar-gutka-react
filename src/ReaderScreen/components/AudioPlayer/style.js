@@ -243,26 +243,37 @@ export const audioControlBarStyles = (theme) => ({
     fontFamily: theme.typography.fonts.balooPaaji,
     marginBottom: 2,
   },
+  // Back ten, play/pause, forward ten, centred under the slider.
   playbackControls: {
     flexDirection: "row",
-    paddingHorizontal: theme.spacing.md_12,
-    gap: theme.spacing.md_12,
+    justifyContent: "center",
+    alignItems: "center",
+    gap: theme.spacing.xl,
   },
-  playButton: {
+  // Square, at the shared touch-target size: the icons inside are smaller than
+  // a finger, and the spinner standing in for play/pause must not change the
+  // row's width or height when it swaps in.
+  transportButton: {
+    minWidth: theme.layout.touchTarget,
+    minHeight: theme.layout.touchTarget,
     justifyContent: "center",
     alignItems: "center",
   },
   playButtonLoadingSpinner: {
     minWidth: 30,
   },
-  progressContainer: {
-    flex: 1,
-    marginTop: 2,
-    justifyContent: "center",
-  },
   progressBar: {
     position: "relative",
     justifyContent: "center",
+  },
+  // The seek slider's rail and its dot, shared by every player.
+  sliderTrack: {
+    height: 6,
+    borderRadius: 3,
+  },
+  sliderThumb: {
+    width: 10,
+    height: 10,
   },
   timeRow: {
     flexDirection: "row",

@@ -36,6 +36,7 @@ import RevisitTutorial from "./components/revisitTutorial";
 import HideStatusBar from "./components/statusBar";
 import ThemeComponent from "./components/theme";
 import TranslationComponent from "./components/translation";
+import TranslationSourceComponent from "./components/translationSource";
 import TransliterationComponent from "./components/transliteration";
 import VishraamComponent from "./components/vishraam";
 
@@ -107,6 +108,7 @@ const Settings = ({ navigation, route = undefined }) => {
             <LanguageComponent language={language} />
             <TransliterationComponent />
             <TranslationComponent />
+            <TranslationSourceComponent />
             <ThemeComponent navigate={navigate} />
             <HideStatusBar />
             <AutoScroll />

@@ -9,7 +9,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
-import { useDispatch, useSelector } from "react-redux";
+import { shallowEqual, useDispatch, useSelector, useStore } from "react-redux";
 import { bottomNavInset } from "@theme/components";
 import { useReaderTheme, useWebViewReaderTheme } from "@theme/reader";
 import PropTypes from "prop-types";
@@ -18,7 +18,6 @@ import WebViewUnavailable from "@common/components/WebViewUnavailable";
 import { foldableTopSpace, useFoldableInsetTop } from "@common/deviceForm";
 import useReadingSession from "@common/hooks/useReadingSession";
 import { useNavBarSurface } from "@common/systemBars";
-import { pauseTrack } from "@common/TrackPlayerUtils";
 import { useWebViewAvailable } from "@common/webViewAvailability";
 import {
   constant,
@@ -31,13 +30,23 @@ import {
   useThemedStyles,
   StatusBarComponent,
   useBackHandler,
+  showConfirm,
   showInfoToast,
   STRINGS,
   trackScrollProgress,
   trackNavBar,
 } from "@common";
 import AddToPothiSheet from "../Pothi/components/AddToPothiSheet";
-import { Header, AutoScrollComponent, AudioPlayer, ReaderScrollbar } from "./components";
+import PothiBaniPicker from "../Pothi/components/PothiBaniPicker";
+import PothiReaderAudio from "../Pothi/components/PothiReaderAudio";
+import useFetchPothi from "../Pothi/hooks/useFetchPothi";
+import {
+  Header,
+  AutoScrollComponent,
+  AudioPlayer,
+  PothiNavPill,
+  ReaderScrollbar,
+} from "./components";
 import { useBookmarks, useFetchShabad } from "./hooks";
 import createStyles from "./styles";
 import { loadHTML } from "./utils";
@@ -70,6 +79,14 @@ const BOOKMARK_JUMP_GRACE_MS = 1500;
 // inside this window belongs to the same finger. It is the length of a press.
 const PLAYER_TOUCH_ECHO_MS = 500;
 
+// How long the page has to stay still before the line on screen is saved as
+// the reading position.
+const POSITION_SAVE_SETTLE_MS = 1000;
+
+// A bani with no saved Tuks. One shared empty list, so the selector's answer
+// does not change identity on every render.
+const NO_TUKS = Object.freeze([]);
+
 // React Native's own global. Read once here, so the dangling-underscore rule —
 // which exists to stop US inventing such names — is waived in one place rather
 // than at the JSX attribute, where a comment cannot go.
@@ -98,6 +115,8 @@ const Reader = ({ navigation, route }) => {
       ? theme.layout.header.topClearance
       : foldableTopSpace(foldableInsetTop, theme.layout.header.topClearance);
   const headerOverlayHeight = headerTopClearance + theme.layout.header.minHeight;
+  const headerOverlayHeightRef = useRef(headerOverlayHeight);
+  headerOverlayHeightRef.current = headerOverlayHeight;
   // The reading theme styles the Bani surface. `theme` above stays the app
   // appearance and still drives everything outside this screen.
   //
@@ -124,17 +143,88 @@ const Reader = ({ navigation, route }) => {
   const isEnglishTranslation = useSelector((state) => state.isEnglishTranslation);
   const isPunjabiTranslation = useSelector((state) => state.isPunjabiTranslation);
   const isSpanishTranslation = useSelector((state) => state.isSpanishTranslation);
+  const isHindiTranslation = useSelector((state) => state.isHindiTranslation);
   const isParagraphMode = useSelector((state) => state.isParagraphMode);
   const isVishraam = useSelector((state) => state.isVishraam);
   const vishraamOption = useSelector((state) => state.vishraamOption);
-  const savePosition = useSelector((state) => state.savePosition);
+  // The saved reading position is read from the store, not subscribed to: only
+  // this screen writes it, while reading, so a subscription would re-render the
+  // whole Reader on every save for a value it already holds in its refs.
+  const store = useStore();
   const isAudioSyncScroll = useSelector((state) => state.isAudioSyncScroll);
   const isPlayerDragging = useSelector((state) => state.isPlayerDragging);
   const { fontScale } = useWindowDimensions();
 
   const webViewRef = useRef(null);
   const { webView } = styles;
-  const { title, id, titleUni } = route.params.params || {};
+  const {
+    title,
+    id,
+    titleUni,
+    pothiBanis = null,
+    pothi = null,
+    autoplay = false,
+  } = route.params.params || {};
+  // Read Pothi: every bani of a pothi on one page. `pothi` is
+  // `{ id, title, banis }`, each bani `{ id, title, titleUni }`. Null when one
+  // bani is being read. `autoplay` opens it with its audio playing.
+  const readingPothi = pothi && Array.isArray(pothi.banis) && pothi.banis.length > 0 ? pothi : null;
+  const pothiBaniByKey = useMemo(
+    () => new Map((readingPothi?.banis ?? []).map((bani) => [String(bani.id), bani])),
+    [readingPothi]
+  );
+  const pothiOrder = useMemo(
+    () => new Map((readingPothi?.banis ?? []).map((bani, index) => [String(bani.id), index])),
+    [readingPothi]
+  );
+  // The bani of a pothi the reader is in: the page reports it as the line at
+  // the top crosses from one bani into the next. Null until the pothi has
+  // loaded, so no reading is credited to any bani before then.
+  const [pothiBaniKey, setPothiBaniKey] = useState(null);
+  const pothiBaniKeyRef = useRef(null);
+  // The bani reading is credited to, and reported as the one last visited.
+  const sessionBani = useMemo(() => {
+    if (!readingPothi) return { id, title, titleUni };
+    return pothiBaniKey === null ? null : pothiBaniByKey.get(pothiBaniKey) ?? null;
+  }, [readingPothi, pothiBaniKey, pothiBaniByKey, id, title, titleUni]);
+  // Where the reading position is kept: under the bani, or for a pothi read
+  // whole, under the pothi — one place on one long page.
+  const positionKey = readingPothi ? `pothi-${readingPothi.id}` : id;
+  // The saved Tuks of every bani on the page, by bani. Each bani's list keeps
+  // its identity until that bani's Tuks change, so the Reader re-renders only
+  // for the banis it shows.
+  const tukBaniKeys = useMemo(
+    () => (readingPothi ? readingPothi.banis.map((bani) => String(bani.id)) : [String(id)]),
+    [readingPothi, id]
+  );
+  const tukLists = useSelector(
+    (state) => tukBaniKeys.map((baniKey) => state.tukBookmarks?.[baniKey] ?? NO_TUKS),
+    shallowEqual
+  );
+  const savedTuksByBani = useMemo(
+    () => new Map(tukBaniKeys.map((baniKey, index) => [baniKey, tukLists[index]])),
+    [tukBaniKeys, tukLists]
+  );
+  const savedTuks = useMemo(
+    () => (tukLists.length === 1 ? tukLists[0] : tukLists.flat()),
+    [tukLists]
+  );
+  // The player is up: the bani's, or for a pothi read whole, the pothi's.
+  const isAudioActive = isAudioFeatureOn && isAudio;
+  const pothiIndex = Array.isArray(pothiBanis)
+    ? pothiBanis.findIndex((b) => String(b.id) === String(id))
+    : -1;
+  const prevPothiBani = pothiIndex > 0 ? pothiBanis[pothiIndex - 1] : null;
+  const nextPothiBani =
+    pothiIndex >= 0 && pothiIndex < pothiBanis.length - 1 ? pothiBanis[pothiIndex + 1] : null;
+  // Previous / Next Bani sit above the nav while reading; auto-scroll and the
+  // audio player take that place, so the buttons stand down for them.
+  const showPothiNav = Boolean(prevPothiBani || nextPothiBani) && !isAutoScroll && !isAudioActive;
+  // Their measured height, so the end of the page can scroll clear of them.
+  const [pothiNavHeight, setPothiNavHeight] = useState(0);
+  const onPothiNavLayout = useCallback((e) => {
+    setPothiNavHeight(Math.ceil(e.nativeEvent.layout.height));
+  }, []);
   // A bani OPENS with the header and the bottom navigation in place.
   //
   // A bani is reached from the home list, the Dashboard, a pothi, a search
@@ -164,6 +254,12 @@ const Reader = ({ navigation, route }) => {
   // Whether the add-to-pothi sheet is up. Signed out it never opens — see
   // handleAddToPothiPress.
   const [filing, setFiling] = useState(false);
+  // Whether a pothi's "Go to a Bani" sheet is up.
+  const [pickingBani, setPickingBani] = useState(false);
+  const pothiBaniIds = useMemo(
+    () => (readingPothi ? readingPothi.banis.map((bani) => Number(bani.id)) : []),
+    [readingPothi]
+  );
   const readSavedPosition = (entry) => {
     if (!entry) return { elementId: null, sequence: null };
     if (typeof entry === "string") return { elementId: entry, sequence: null };
@@ -172,12 +268,16 @@ const Reader = ({ navigation, route }) => {
     }
     return { elementId: null, sequence: null };
   };
-  const initialSaved = readSavedPosition(savePosition[id]);
+  const initialSaved = readSavedPosition(store.getState().savePosition?.[positionKey]);
   const currentElementIdRef = useRef(initialSaved.elementId);
   const currentSequenceRef = useRef(initialSaved.sequence);
 
   const dispatch = useDispatch();
-  const { shabad, isLoading } = useFetchShabad(id);
+  // Both are called, as hooks must be; each fetches nothing when it is not the
+  // one reading.
+  const singleBani = useFetchShabad(readingPothi ? null : id);
+  const wholePothi = useFetchPothi(readingPothi ? readingPothi.banis : null);
+  const { shabad, isLoading } = readingPothi ? wholePothi : singleBani;
   const { bottom: insetBottom } = useSafeAreaInsets();
   // Where the page starts and how far its first line sits below that. Fixed on
   // every phone that does not fold; a foldable gives back what its cutout does
@@ -240,7 +340,14 @@ const Reader = ({ navigation, route }) => {
   // Seeding them at the resting lift instead would drop both to the page bottom
   // for a frame and then jump.
   const audioLiftAnim = useRef(new Animated.Value(-navChromeHeight)).current;
+  const audioLift = useMemo(
+    () => ({ transform: [{ translateY: audioLiftAnim }] }),
+    [audioLiftAnim]
+  );
   const progressLiftAnim = useRef(new Animated.Value(-(navChromeHeight - 5))).current;
+  // The pothi buttons fade with the bars as they slide, rather than vanishing
+  // the instant the bars start to go.
+  const pothiNavOpacity = useRef(new Animated.Value(1)).current;
 
   // A layout effect, so the animation is handed to the native driver in the
   // same commit that flips `isHeader`. A plain effect runs after React lets the
@@ -266,6 +373,11 @@ const Reader = ({ navigation, route }) => {
         ...motion,
         useNativeDriver: true,
       }),
+      Animated.timing(pothiNavOpacity, {
+        toValue: isHeader ? 1 : 0,
+        ...motion,
+        useNativeDriver: true,
+      }),
     ]);
     anim.start();
     // Stop the native-driven animation when the screen unmounts (or isHeader
@@ -275,14 +387,22 @@ const Reader = ({ navigation, route }) => {
     // does not exist" (RN #12893 / #37267). Stopping first also prevents the old
     // and new animations overlapping on the same values across isHeader toggles.
     return () => anim.stop();
-  }, [isHeader, navSlideAnim, audioLiftAnim, progressLiftAnim, navChromeHeight, chromeRestLift]);
+  }, [
+    isHeader,
+    navSlideAnim,
+    audioLiftAnim,
+    progressLiftAnim,
+    pothiNavOpacity,
+    navChromeHeight,
+    chromeRestLift,
+  ]);
 
   // ── Bar-visibility funnel + idle auto-hide ──────────────────────────────
   // Live state mirrored into refs so the stable (empty-dep) scheduler never
   // reads stale closures.
   const isHeaderRef = useRef(isHeader);
   const isAutoScrollRef = useRef(isAutoScroll);
-  const isAudioActiveRef = useRef(isAudioFeatureOn && isAudio);
+  const isAudioActiveRef = useRef(isAudioActive);
   const barsIdleTimerRef = useRef(null);
   // True while the page rests at the very top or end of the bani, where the
   // bars stay up (see the "edge" message) and the idle auto-hide stands down.
@@ -292,8 +412,8 @@ const Reader = ({ navigation, route }) => {
     isAutoScrollRef.current = isAutoScroll;
   }, [isAutoScroll]);
   useEffect(() => {
-    isAudioActiveRef.current = isAudioFeatureOn && isAudio;
-  }, [isAudioFeatureOn, isAudio]);
+    isAudioActiveRef.current = isAudioActive;
+  }, [isAudioActive]);
 
   // When the audio player last took a touch. See PLAYER_TOUCH_ECHO_MS.
   const playerTouchAtRef = useRef(0);
@@ -343,7 +463,7 @@ const Reader = ({ navigation, route }) => {
   useEffect(() => {
     scheduleBarsIdleHide();
     return clearBarsIdleTimer;
-  }, [isHeader, isAutoScroll, isAudioFeatureOn, isAudio, scheduleBarsIdleHide, clearBarsIdleTimer]);
+  }, [isHeader, isAutoScroll, isAudioActive, scheduleBarsIdleHide, clearBarsIdleTimer]);
 
   // Animated progress value — driven by ref to avoid re-renders on every scroll tick
   const scrollProgressAnim = useRef(new Animated.Value(0)).current;
@@ -378,26 +498,45 @@ const Reader = ({ navigation, route }) => {
   // takes its place when the answer is no.
   const { available: webViewAvailable, recheck: recheckWebView } = useWebViewAvailable();
 
-  const pauseAudioPlayback = useCallback(async () => {
-    try {
-      await pauseTrack();
-    } catch (_) {
-      // Best effort audio pause while leaving Reader.
-    }
-  }, []);
+  const reachedEndRef = useRef(false);
+  const saveDebounceRef = useRef(null);
 
   // Save element ID when leaving screen or app goes to background
   const saveScrollPosition = useCallback(() => {
+    if (saveDebounceRef.current) {
+      clearTimeout(saveDebounceRef.current);
+      saveDebounceRef.current = null;
+    }
     const elementIdToSave = currentElementIdRef.current;
     const sequenceToSave = currentSequenceRef.current;
-    if (elementIdToSave) {
-      dispatch(actions.setPosition(elementIdToSave, id, sequenceToSave));
+    // Nothing to write when the store already holds this exact position: each
+    // write persists the whole store, and a pause on the same line repeats it.
+    const stored = store.getState().savePosition?.[positionKey];
+    if (
+      stored &&
+      typeof stored === "object" &&
+      (stored.elementId ?? null) === (elementIdToSave ?? null) &&
+      (stored.sequence ?? null) === (sequenceToSave ?? null)
+    ) {
+      return;
     }
-  }, [dispatch, id]);
+    if (elementIdToSave) {
+      dispatch(actions.setPosition(elementIdToSave, positionKey, sequenceToSave));
+    } else if (reachedEndRef.current) {
+      dispatch(actions.setPosition(null, positionKey, null));
+    }
+  }, [dispatch, positionKey, store]);
 
   useEffect(() => {
-    dispatch(actions.setCurrentBani({ id, title, titleUni }));
-  }, [id, title, titleUni]);
+    if (!sessionBani) return;
+    dispatch(
+      actions.setCurrentBani({
+        id: sessionBani.id,
+        title: sessionBani.title,
+        titleUni: sessionBani.titleUni,
+      })
+    );
+  }, [sessionBani]);
 
   // A fresh bani starts at 0% progress. The Reader screen is REUSED across
   // banis (navigating to "Reader" swaps route.params without remounting), so
@@ -412,7 +551,7 @@ const Reader = ({ navigation, route }) => {
     // Back to "everything fits" until the new bani reports its own ratio, so the
     // previous bani's thumb size never briefly shows on this one.
     setVisibleFraction(1);
-  }, [id, scrollProgressAnim]);
+  }, [positionKey, scrollProgressAnim]);
 
   // Bottom inset for the WebView content. Whenever the bars are visible they
   // overlay the bottom navChromeHeight strip of the viewport, hiding the last
@@ -422,12 +561,16 @@ const Reader = ({ navigation, route }) => {
   // scrollable space at the end of the content so the last line can scroll clear.
   // Re-applied on webViewLoadTick so it survives a WebView reload. Driven by
   // message (not baked into the HTML) so it never reflows/reloads the page.
+  //
+  // A pothi bani's Previous / Next buttons stand above the nav, so while they
+  // show, their height and the gap under them are reserved too.
+  const pothiNavReserve = showPothiNav && pothiNavHeight > 0 ? pothiNavHeight + theme.space.sm : 0;
   useEffect(() => {
     if (!webViewRef.current) return;
     webViewRef.current.postMessage(
-      JSON.stringify({ action: "setBottomInset", value: navChromeHeight })
+      JSON.stringify({ action: "setBottomInset", value: navChromeHeight + pothiNavReserve })
     );
-  }, [navChromeHeight, webViewLoadTick]);
+  }, [navChromeHeight, pothiNavReserve, webViewLoadTick]);
 
   // A foldable's page margin follows its top inset, which changes when it is
   // folded or unfolded. Sent by message rather than rebuilt into the HTML: a
@@ -465,22 +608,25 @@ const Reader = ({ navigation, route }) => {
   // the first opening or two and then truncated — the later opens were coming
   // from a different screen.
   useEffect(() => {
-    setTitleText(titleUni || convertToUnicode(title));
-  }, [titleUni, title]);
+    // A pothi's name is the one its list shows, already in the app's language.
+    setTitleText(readingPothi ? readingPothi.title : titleUni || convertToUnicode(title));
+  }, [readingPothi, titleUni, title]);
 
   // Cleanup on unmount
   useEffect(() => {
     return () => {
       // Save position when component unmounts
       saveScrollPosition();
-      pauseAudioPlayback();
     };
-  }, [saveScrollPosition, pauseAudioPlayback]);
+  }, [saveScrollPosition]);
 
   useEffect(() => {
     const unsubscribeBlur = navigation.addListener("blur", () => {
-      pauseAudioPlayback();
-      trackScrollProgress(id, titleUni || title, scrollPercentRef.current, isAudioSyncScroll);
+      saveScrollPosition();
+      // The scroll-depth event describes one bani; a pothi's page spans several.
+      if (!readingPothi) {
+        trackScrollProgress(id, titleUni || title, scrollPercentRef.current, isAudioSyncScroll);
+      }
       // iPad: Activate scroll guard when leaving the screen. WKWebView can
       // trigger a layout recalculation that resets scrollY to 0 while the
       // Reader is backgrounded, then again during the return transition.
@@ -490,7 +636,7 @@ const Reader = ({ navigation, route }) => {
     });
 
     return unsubscribeBlur;
-  }, [navigation, pauseAudioPlayback, id, titleUni, title, isAudioSyncScroll]);
+  }, [navigation, saveScrollPosition, readingPothi, id, titleUni, title, isAudioSyncScroll]);
 
   // iPad: Restore WebView scroll position when returning from Bookmarks.
   // The scroll guard stays active for a grace period after focus so that
@@ -530,8 +676,16 @@ const Reader = ({ navigation, route }) => {
 
   // Memoize WebView key to prevent unnecessary remounts
   const webViewKey = useMemo(() => {
-    return `${id}-${isParagraphMode}-${isLarivaar}-${isLarivaarAssist}-${isVishraam}-${vishraamOption}-${dateKey}`;
-  }, [id, isParagraphMode, isLarivaar, isLarivaarAssist, isVishraam, vishraamOption, dateKey]);
+    return `${positionKey}-${isParagraphMode}-${isLarivaar}-${isLarivaarAssist}-${isVishraam}-${vishraamOption}-${dateKey}`;
+  }, [
+    positionKey,
+    isParagraphMode,
+    isLarivaar,
+    isLarivaarAssist,
+    isVishraam,
+    vishraamOption,
+    dateKey,
+  ]);
 
   // Memoize WebView source to prevent unnecessary remounts
   const webViewSource = useMemo(() => {
@@ -544,6 +698,7 @@ const Reader = ({ navigation, route }) => {
         isEnglishTranslation,
         isPunjabiTranslation,
         isSpanishTranslation,
+        isHindiTranslation,
         pageTheme,
         isLarivaar,
         pageTopMarginRef.current,
@@ -562,6 +717,7 @@ const Reader = ({ navigation, route }) => {
     isEnglishTranslation,
     isPunjabiTranslation,
     isSpanishTranslation,
+    isHindiTranslation,
     pageTheme,
     isLarivaar,
     fontScale,
@@ -593,13 +749,78 @@ const Reader = ({ navigation, route }) => {
       // were on before opening Bookmarks.
       currentElementIdRef.current = elementId;
       currentSequenceRef.current = null;
-      dispatch(actions.setPosition(elementId, id, null));
+      dispatch(actions.setPosition(elementId, positionKey, null));
     },
-    [dispatch, id, shabad]
+    [dispatch, positionKey, shabad]
   );
 
   useBookmarks(webViewRef, shabad, bookmarkPosition, handleBookmarkJump);
-  useReadingSession({ baniId: id, baniTitle: titleUni || title, navigation, scrollPercentRef });
+
+  // Reading a pothi whole credits each of its banis as a single read of it
+  // would: one reading session per bani, from when the reader enters it to
+  // when they leave it. A bani counts as read once the reader scrolls on past
+  // it into a later one, or leaves while its last line is on screen — the same
+  // "reached the end" a single bani is held to. Both are reported by the page
+  // (pothi-bani-, pothi-end-), and neither by a position restore.
+  const pothiPassedRef = useRef(new Set());
+  const pothiEndVisibleRef = useRef({});
+  // Read when the session is saved, not now: the getter answers for the bani
+  // this render is crediting, whatever has been reported since.
+  const sessionPercentRef = useMemo(() => {
+    if (!readingPothi) return scrollPercentRef;
+    const baniKey = pothiBaniKey;
+    return {
+      get current() {
+        if (baniKey === null) return 0;
+        const read =
+          pothiPassedRef.current.has(baniKey) || pothiEndVisibleRef.current[baniKey] === true;
+        return read ? 100 : 0;
+      },
+    };
+  }, [readingPothi, pothiBaniKey, scrollPercentRef]);
+
+  const enterPothiBani = useCallback(
+    (baniKey) => {
+      if (!pothiOrder.has(baniKey)) return;
+      const previous = pothiBaniKeyRef.current;
+      if (previous === baniKey) return;
+      // Recorded before the switch, so the session being closed for it reads
+      // it as passed.
+      if (previous !== null && pothiOrder.get(baniKey) > pothiOrder.get(previous)) {
+        pothiPassedRef.current.add(previous);
+      }
+      // Coming back into a bani starts it again from where the reader now is.
+      pothiPassedRef.current.delete(baniKey);
+      pothiEndVisibleRef.current[baniKey] = false;
+      pothiBaniKeyRef.current = baniKey;
+      setPothiBaniKey(baniKey);
+    },
+    [pothiOrder]
+  );
+
+  // Once the pothi has loaded, reading starts in the bani holding the saved
+  // position, or in the first bani. After that the page reports each move.
+  useEffect(() => {
+    if (!readingPothi || shabad.length === 0 || pothiBaniKeyRef.current !== null) return;
+    const savedId = currentElementIdRef.current;
+    let start = String(readingPothi.banis[0].id);
+    const savedIndex =
+      savedId == null ? -1 : shabad.findIndex((row) => String(row.id) === String(savedId));
+    for (let index = savedIndex; index >= 0; index -= 1) {
+      if (shabad[index].pothiBaniStart) {
+        start = String(shabad[index].pothiBaniId);
+        break;
+      }
+    }
+    enterPothiBani(start);
+  }, [readingPothi, shabad, enterPothiBani]);
+
+  useReadingSession({
+    baniId: sessionBani ? sessionBani.id : null,
+    baniTitle: sessionBani ? sessionBani.titleUni || sessionBani.title : null,
+    navigation,
+    scrollPercentRef: sessionPercentRef,
+  });
 
   // Handle app state changes
   useEffect(() => {
@@ -609,8 +830,8 @@ const Reader = ({ navigation, route }) => {
 
       if (state === "active") {
         // App came to foreground
-      } else if (state === "background") {
-        // App went to background - save scroll position
+      } else if (state === "background" || state === "inactive") {
+        // App went to background or inactive (iOS app-switcher/force-quit) - save scroll position
         saveScrollPosition();
       }
     });
@@ -621,27 +842,47 @@ const Reader = ({ navigation, route }) => {
     };
   }, [saveScrollPosition]);
 
-  // Set currentElementId from savePosition when it changes
+  // Load the saved position of the bani on screen, whenever that bani changes
+  // (a pothi's Previous / Next swaps it in place). A bani never read, or read
+  // to the end, starts from the top.
   useEffect(() => {
-    if (savePosition && id && savePosition[id]) {
-      const saved = savePosition[id];
-      if (typeof saved === "number" && saved > 0.9) {
-        // Old numeric format — reset if at end of doc
-        currentElementIdRef.current = null;
-        return;
-      }
-      const { elementId, sequence } = readSavedPosition(saved);
-      currentElementIdRef.current = elementId;
-      currentSequenceRef.current = sequence;
+    reachedEndRef.current = false;
+    const saved = positionKey ? store.getState().savePosition?.[positionKey] : null;
+    if (!saved || (typeof saved === "number" && saved > 0.9)) {
+      currentElementIdRef.current = null;
+      currentSequenceRef.current = null;
+      return;
     }
-  }, [savePosition, id]);
+    const { elementId, sequence } = readSavedPosition(saved);
+    currentElementIdRef.current = elementId;
+    currentSequenceRef.current = sequence;
+  }, [positionKey, store]);
 
   const handleBackPress = useCallback(() => {
     saveScrollPosition();
-    pauseAudioPlayback();
     navigation.goBack();
     return true;
-  }, [saveScrollPosition, navigation, pauseAudioPlayback]);
+  }, [saveScrollPosition, navigation]);
+
+  // Swaps the next or previous pothi bani into this Reader. No blur fires for
+  // an in-place swap, so the bani being left records its position and progress
+  // here, as leaving the screen would.
+  const navigatePothiBani = useCallback(
+    (target) => {
+      if (!target) return;
+      saveScrollPosition();
+      trackScrollProgress(id, titleUni || title, scrollPercentRef.current, isAudioSyncScroll);
+      navigation.setParams({
+        params: {
+          id: target.id,
+          title: target.title,
+          titleUni: target.titleUni,
+          pothiBanis,
+        },
+      });
+    },
+    [saveScrollPosition, navigation, pothiBanis, id, titleUni, title, isAudioSyncScroll]
+  );
 
   useBackHandler(handleBackPress);
 
@@ -653,6 +894,15 @@ const Reader = ({ navigation, route }) => {
   // until there is an account to carry it. See usePothiSync.
   const handleAddToPothiPress = useCallback(() => setFiling(true), []);
 
+  const openBaniPicker = useCallback(() => setPickingBani(true), []);
+  const closeBaniPicker = useCallback(() => setPickingBani(false), []);
+  // A pothi's banis each keep their own bookmarks and saved Tuks; the one
+  // picked opens on Bookmarks, and a line chosen there comes back to this page.
+  const openPothiBaniBookmarks = useCallback(
+    (bani) => navigation.navigate(constant.BOOKMARKS, { id: bani.id }),
+    [navigation]
+  );
+
   // The bani being read, in the shape the pothi model stores. `id` is coerced
   // because a route param can arrive as a string and every stored `baaniId` is
   // a number — a string would never match one and the sheet would show a bani
@@ -660,6 +910,64 @@ const Reader = ({ navigation, route }) => {
   const filingBani = useMemo(
     () => ({ id: Number(id), gurmukhi: title, gurmukhiUni: titleUni }),
     [id, title, titleUni]
+  );
+
+  // A long press on a line (gutkaScript) offers to bookmark that Tuk, or to
+  // remove the bookmark it already has. On a pothi's page the Tuk is filed
+  // under the bani the line is in, exactly as if that bani had been opened on
+  // its own.
+  const handleTukLongPress = useCallback(
+    ({ elementId, baniId, sequence, tukText, translationText }) => {
+      const pothiBani = readingPothi ? pothiBaniByKey.get(String(baniId)) : null;
+      if (readingPothi && !pothiBani) return;
+      const tukBaniId = pothiBani ? pothiBani.id : id;
+      const tukBaniTitle = pothiBani
+        ? pothiBani.titleUni || convertToUnicode(pothiBani.title || "")
+        : titleText || titleUni || title;
+      const baniTuks = savedTuksByBani.get(String(tukBaniId)) ?? NO_TUKS;
+      const isSaved = baniTuks.some((b) => String(b.elementId) === String(elementId));
+      const rawGurbani = tukText || "";
+      const gurbani =
+        baniFontFace !== constant.BALOO_PAAJI ? convertToUnicode(rawGurbani) : rawGurbani;
+      const subText = translationText ? translationText.trim() : "";
+      const preview = subText ? `${gurbani}\n${subText}` : gurbani;
+      showConfirm({
+        title: isSaved ? STRINGS.TUK_BOOKMARK_REMOVE_TITLE : STRINGS.TUK_BOOKMARK_ADD_TITLE,
+        message: preview,
+        cancelText: STRINGS.cancel,
+        confirmText: isSaved ? STRINGS.delete : STRINGS.SAVE,
+        destructive: isSaved,
+        onConfirm: () => {
+          if (isSaved) {
+            dispatch(actions.removeTukBookmark(tukBaniId, elementId));
+            showInfoToast(STRINGS.TUK_BOOKMARK_REMOVED);
+            return;
+          }
+          dispatch(
+            actions.addTukBookmark({
+              baniId: tukBaniId,
+              baniTitle: tukBaniTitle,
+              elementId,
+              sequence: sequence || null,
+              tukText: preview,
+              savedAt: Date.now(),
+            })
+          );
+          showInfoToast(STRINGS.TUK_BOOKMARKED);
+        },
+      });
+    },
+    [
+      readingPothi,
+      pothiBaniByKey,
+      savedTuksByBani,
+      baniFontFace,
+      dispatch,
+      id,
+      titleText,
+      titleUni,
+      title,
+    ]
   );
 
   const handleMessage = useCallback(
@@ -693,6 +1001,9 @@ const Reader = ({ navigation, route }) => {
           data === "show" ||
           data === "hide" ||
           data.includes("scroll-elementId-") ||
+          // The bani a pothi's page is in follows the same scroll, so a
+          // spurious jump to the top must not move the reader to the first bani.
+          data.startsWith("pothi-") ||
           // Let the position-restore progress fill through — it reflects an
           // intentional scrollIntoView after load, not a spurious transition
           // scroll-to-0, so the bar must still track the restored position.
@@ -700,6 +1011,18 @@ const Reader = ({ navigation, route }) => {
         ) {
           return;
         }
+      }
+
+      // The page's only structured message: a long press on a line.
+      if (data.startsWith("{")) {
+        let parsed = null;
+        try {
+          parsed = JSON.parse(data);
+        } catch (_) {
+          return;
+        }
+        if (parsed?.type === "tukLongPress" && parsed.elementId) handleTukLongPress(parsed);
+        return;
       }
 
       // Handle UI messages. gutkaScript posts: "toggle" on a genuine tap,
@@ -735,16 +1058,34 @@ const Reader = ({ navigation, route }) => {
       } else if (data.includes("scroll-elementId-")) {
         // Capture element ID (and optional sequence) from WebView scroll events.
         // Only update refs here — do NOT dispatch to Redux on every scroll tick.
-        // saveScrollPosition() reads these refs and dispatches once on blur/unmount.
+        // saveScrollPosition() reads these refs and dispatches on blur/unmount/background/debounce.
         const payload = data.split("scroll-elementId-")[1];
-        const [elementId, seqPart] = payload.split("|seq-");
-        const sequence = seqPart || null;
-        currentElementIdRef.current = elementId;
-        currentSequenceRef.current = sequence;
+        const [rawElementId, seqPart] = payload.split("|seq-");
+        if (!rawElementId || rawElementId === "null") {
+          currentElementIdRef.current = null;
+          currentSequenceRef.current = null;
+          reachedEndRef.current = true;
+        } else {
+          currentElementIdRef.current = rawElementId;
+          currentSequenceRef.current = seqPart || null;
+          reachedEndRef.current = false;
+        }
+        if (saveDebounceRef.current) {
+          clearTimeout(saveDebounceRef.current);
+        }
+        saveDebounceRef.current = setTimeout(() => {
+          saveScrollPosition();
+        }, POSITION_SAVE_SETTLE_MS);
         if (shouldNavigateBack) {
           navigation.goBack();
           setShouldNavigateBack(false);
         }
+      } else if (data.startsWith("pothi-bani-")) {
+        enterPothiBani(data.slice("pothi-bani-".length));
+      } else if (data.startsWith("pothi-end-")) {
+        // "pothi-end-<bani>-<0|1>": whether that bani's last line is on screen.
+        const [baniKey, visible] = data.slice("pothi-end-".length).split("-");
+        if (baniKey) pothiEndVisibleRef.current[baniKey] = visible === "1";
       } else if (data.includes("sequenceString-")) {
         const sequenceStringData = data.split("-")[1];
         dispatch(actions.setBookmarkSequenceString(sequenceStringData));
@@ -794,6 +1135,9 @@ const Reader = ({ navigation, route }) => {
       scheduleBarsIdleHide,
       clearBarsIdleTimer,
       isPlayerEcho,
+      saveScrollPosition,
+      handleTukLongPress,
+      enterPothiBani,
     ]
   );
 
@@ -803,12 +1147,25 @@ const Reader = ({ navigation, route }) => {
     }, 100);
   }, []);
 
+  const syncBookmarkedTuksToWebView = useCallback(() => {
+    if (!webViewRef.current?.postMessage) return;
+    const savedIds = savedTuks.map((b) => String(b.elementId));
+    webViewRef.current.postMessage(JSON.stringify({ bookmarkedTuks: savedIds }));
+  }, [savedTuks]);
+
+  useEffect(() => {
+    if (viewLoaded) {
+      syncBookmarkedTuksToWebView();
+    }
+  }, [viewLoaded, syncBookmarkedTuksToWebView]);
+
   const handleLoadEnd = useCallback(() => {
+    syncBookmarkedTuksToWebView();
     // Scroll to saved element ID after WebView is fully loaded
     if (webViewRef.current && currentElementIdRef.current) {
       const scrollMessage = {
         action: "scrollToPosition",
-        topInset: headerOverlayHeight,
+        topInset: headerOverlayHeightRef.current,
         elementId: currentElementIdRef.current,
         sequence: currentSequenceRef.current,
       };
@@ -830,7 +1187,7 @@ const Reader = ({ navigation, route }) => {
     setTimeout(() => {
       setWebViewLoadTick((prev) => prev + 1);
     }, 500);
-  }, []);
+  }, [syncBookmarkedTuksToWebView]);
 
   const handleError = useCallback((syntheticEvent) => {
     const { nativeEvent } = syntheticEvent;
@@ -858,8 +1215,11 @@ const Reader = ({ navigation, route }) => {
       <Header
         title={titleText}
         handleBackPress={handleBackPress}
-        handleBookmarkPress={handleBookmarkPress}
-        handleAddToPothiPress={handleAddToPothiPress}
+        // Bookmarks and filing act on one bani — its sections and saved Tuks,
+        // or filing it into a pothi. A pothi read whole asks which of its banis
+        // to open Bookmarks for, and offers no filing.
+        handleBookmarkPress={readingPothi ? openBaniPicker : handleBookmarkPress}
+        handleAddToPothiPress={readingPothi ? null : handleAddToPothiPress}
         isHeader={isHeader}
       />
       {/* The same sheet the Folders tab opens, so filing a bani from the reader
@@ -867,6 +1227,14 @@ const Reader = ({ navigation, route }) => {
           Pothi" row that creates a pothi and drops this bani straight into it,
           without leaving the bani being read. */}
       <AddToPothiSheet visible={filing} onClose={() => setFiling(false)} bani={filingBani} />
+      {readingPothi && (
+        <PothiBaniPicker
+          visible={pickingBani}
+          baniIds={pothiBaniIds}
+          onClose={closeBaniPicker}
+          onPick={openPothiBaniBookmarks}
+        />
+      )}
       {isLoading && <Spinner size="small" color={theme.c.primary} />}
       {/* Don't mount the WebView until the shabad has loaded. Mounting on the
           initial empty shabad ([]) renders a placeholder page whose height equals
@@ -938,9 +1306,44 @@ const Reader = ({ navigation, route }) => {
           bottomInset={insetBottom + 10}
         />
       )}
-      {isAudioFeatureOn && isAudio && (
+      {showPothiNav && (
         <Animated.View
-          style={{ transform: [{ translateY: audioLiftAnim }] }}
+          testID="pothi-nav"
+          pointerEvents={isHeader ? "box-none" : "none"}
+          onLayout={onPothiNavLayout}
+          style={[
+            styles.pothiNavRow,
+            {
+              bottom: navChromeHeight + theme.space.sm,
+              opacity: pothiNavOpacity,
+              transform: [{ translateY: navSlideAnim }],
+            },
+          ]}
+        >
+          {prevPothiBani ? (
+            <PothiNavPill bani={prevPothiBani} direction="previous" onPress={navigatePothiBani} />
+          ) : (
+            <View />
+          )}
+          {nextPothiBani ? (
+            <PothiNavPill bani={nextPothiBani} direction="next" onPress={navigatePothiBani} />
+          ) : null}
+        </Animated.View>
+      )}
+      {readingPothi && (
+        <PothiReaderAudio
+          pothi={readingPothi}
+          autoplay={autoplay}
+          webViewRef={webViewRef}
+          navigation={navigation}
+          pageLoadTick={webViewLoadTick}
+          liftStyle={audioLift}
+          onActivity={scheduleBarsIdleHide}
+        />
+      )}
+      {isAudioActive && !readingPothi && (
+        <Animated.View
+          style={audioLift}
           // Touching the audio controls counts as activity — restart the idle
           // countdown so the bars (and the lifted player) don't drop mid-interaction.
           onTouchStart={scheduleBarsIdleHide}
@@ -994,7 +1397,7 @@ const Reader = ({ navigation, route }) => {
           ]}
         >
           <AutoScrollComponent
-            shabadID={id}
+            shabadID={readingPothi ? Number(readingPothi.banis[0].id) : id}
             webViewRef={webViewRef}
             webViewLoadTick={webViewLoadTick}
             onActivity={scheduleBarsIdleHide}
@@ -1016,11 +1419,7 @@ const Reader = ({ navigation, route }) => {
         }}
         style={[styles.bottomChrome, { transform: [{ translateY: navSlideAnim }] }]}
       >
-        <BottomNavigation
-          activeKey={isAudioFeatureOn && isAudio ? "Music" : "Read"}
-          context="reader"
-          visible
-        />
+        <BottomNavigation activeKey={isAudioActive ? "Music" : "Read"} context="reader" visible />
       </Animated.View>
 
       {/* Reading-progress bar — a separate bottom-pinned layer that never hides.

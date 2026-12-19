@@ -83,38 +83,39 @@ export const getSevaMeansPage = async ({ page, lang }) => {
   const path = SEVA_MEANS_PATHS[page] || page;
   const apiLang = langToApi(lang);
   const key = cacheKey(path, apiLang);
-  const base = constant.SEVA_MEANS_API_BASE;
+  // v2: full HTML documents per theme. See constant.SEVA_WEB_MEANS_API_BASE.
+  const base = constant.SEVA_WEB_MEANS_API_BASE;
 
   try {
-    if (!base) throw new Error("SEVA_MEANS_API_BASE not set");
+    if (!base) throw new Error("SEVA_WEB_MEANS_API_BASE not set");
     const url = `${base}/${path}?lang=${encodeURIComponent(apiLang)}`;
     const resp = await fetchJson(url);
-    const content = resp?.content;
-    if (typeof content !== "string" || !content.trim()) throw new Error("empty content");
+    const html = resp?.html;
+    if (!html || typeof html !== "object" || !Object.keys(html).length) {
+      throw new Error("empty html");
+    }
     const payload = {
-      content,
+      html,
       title: resp?.title || "",
       version: resp?.version ?? 0,
       at: Date.now(),
     };
     AsyncStorage.setItem(key, JSON.stringify(payload)).catch(() => {});
-    return { ...payload, segments: parseSevaContent(content), source: "network" };
+    return { ...payload, segments: [], source: "network" };
   } catch (err) {
     const cached = await readCache(key);
-    if (cached?.content) {
-      return {
-        ...cached,
-        segments: parseSevaContent(cached.content),
-        source: "cache",
-      };
+    if (cached?.html) {
+      return { ...cached, segments: [], source: "cache" };
     }
     // Never fetched + offline: localized bundled default so the page is never
     // blank AND is shown in the user's language (full parity with the backend).
     logNetworkError(`getSevaMeansPage(${page}) fell back to bundled: ${err?.message || err}`, err);
     const bundled = buildBundledMeansPage(path, apiLang);
     const content = bundled?.content || "";
+    // No `html`: the screen renders its bundled document for this page.
     return {
       content,
+      html: null,
       title: bundled?.title || "",
       version: 0,
       segments: parseSevaContent(content),

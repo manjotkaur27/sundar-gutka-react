@@ -17,7 +17,7 @@ const AUDIO_MARK_RATIO = 0.75;
 
 // `showAudio` marks the banis that have a recording. Only lists whose rows ARE
 // banis turn it on; Bookmarks rows are sections of one bani, not banis.
-const BaniList = React.memo(({ data, onPress, showAudio = false }) => {
+const BaniList = React.memo(({ data, onPress, ListHeaderComponent = null, showAudio = false }) => {
   const { c, space, layout, scale, theme } = useTokens();
   const banisWithAudio = useBanisWithAudio();
   // The bani list keeps its own ground; every other colour here is a role.
@@ -148,6 +148,9 @@ const BaniList = React.memo(({ data, onPress, showAudio = false }) => {
         contentContainerStyle={{ paddingBottom: space.xxl }}
         data={data}
         renderItem={renderBanis}
+        // Content above the rows that scrolls with them, so a tall header can
+        // never squeeze the list or push rows out of reach.
+        ListHeaderComponent={ListHeaderComponent}
         // Drawn BETWEEN rows only — a FlatList separator never renders after the
         // last item, so the list ends on whitespace instead of a stray line.
         ItemSeparatorComponent={ListSeparator}
@@ -173,6 +176,9 @@ BaniList.propTypes = {
     })
   ).isRequired,
   onPress: PropTypes.func.isRequired,
+  // Defaulted in the arguments above; the rule cannot see through React.memo.
+  // eslint-disable-next-line react/require-default-props
+  ListHeaderComponent: PropTypes.element,
   // eslint-disable-next-line react/require-default-props -- defaulted in the arguments; the rule can't see through React.memo
   showAudio: PropTypes.bool,
 };

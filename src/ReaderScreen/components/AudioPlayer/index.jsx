@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
-import { Linking } from "react-native";
 import TrackPlayer from "react-native-track-player";
 import { useSelector, useDispatch } from "react-redux";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
@@ -8,19 +7,12 @@ import { toggleAudio, setDefaultAudio, setAudioProgress } from "@common/actions"
 import useListeningSession from "@common/hooks/useListeningSession";
 import { showErrorToast } from "@common/toast";
 import { handlePlayerError } from "@common/TrackPlayerUtils";
-import {
-  STRINGS,
-  constant,
-  trackBaniOpen,
-  trackBaniListenCompletion,
-  trackAudioLinkRequest,
-  trackAudioEvent,
-  openInAppBrowser,
-} from "@common";
+import { STRINGS, constant, trackBaniOpen, trackBaniListenCompletion } from "@common";
 import { AudioTrackDialog, AudioControlBar, ErrorFallback, Loading } from "./components";
 import { useTrackPlayer, useAudioSyncScroll, useAudioManifest } from "./hooks";
 import { getLocalTrackPath, prefetchPreviews } from "./utils/audioDownloader";
 import { getSequenceFromPosition } from "./utils/getSequenceFromPosition";
+import requestBaniAudio from "./utils/requestBaniAudio";
 
 // How far RNTP's reported duration may sit from the manifest's before the two
 // are taken to be different tracks. A couple of seconds absorbs the usual
@@ -547,16 +539,7 @@ const AudioPlayer = ({
         <ErrorFallback
           title={titleString}
           baniTitle={title}
-          buttonPress={async () => {
-            const formUrl = "https://forms.gle/N4YBdzfYGLAFsDMW7";
-            await trackAudioEvent("requestAudioLink", title || "unknown");
-            try {
-              await trackAudioLinkRequest(title, baniID, baniLength);
-              await openInAppBrowser(formUrl);
-            } catch (_) {
-              Linking.openURL(formUrl).catch(() => {});
-            }
-          }}
+          buttonPress={() => requestBaniAudio({ title, baniID, baniLength })}
           buttonText={STRINGS.REQUEST_AUDIO_FOR_THIS_PAATH}
           handleClose={onCloseTrackModal}
         />

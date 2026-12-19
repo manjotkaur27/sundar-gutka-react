@@ -9,6 +9,7 @@ import { formatWeekdayLong, formatDayMonth } from "@common/dateLocale";
 import { CloseIcon, PersonIcon } from "@common/icons";
 import { CustomText, STRINGS } from "@common";
 import { getNanakshahiDate, fetchNanakshahiDate } from "../../services/dashboard";
+import { hydrateNanakshahiYears } from "../../services/dashboard/nanakshahiYears";
 import { useSyncStatus, formatSyncLine } from "../../services/dashboard/syncStatus";
 import { useNowTick } from "../../services/dashboard/useNowTick";
 import useDashboardTheme from "./dashboardTheme";
@@ -146,19 +147,27 @@ const DashboardHeader = ({
   // of the golden Fateh it sits next to. Matches the Seva header's cross.
   const closeIconColor = c.headerFg;
 
-  // Seeded from the bundled table so the line is complete on the first frame —
-  // a date that appears a beat after everything else reads as a fault, and the
-  // two agree in the ordinary case anyway (the table holds the same SGPC month
-  // starts the backend serves). The remote value then replaces it, which is
-  // what lets a correction upstream reach users without an app release.
-  const [nanakLabel, setNanakLabel] = useState(() => getNanakshahiDate(new Date()).label);
+  // Seeded from the SGPC years the app holds so the line is complete on the
+  // first frame — a date that appears a beat after everything else reads as a
+  // fault, and the two agree anyway (they are the same SGPC month starts the
+  // backend serves). The remote value then replaces it, which is what lets a
+  // correction upstream reach users without an app release. Null on a day in
+  // no SGPC year the app holds: the line then carries no Nanakshahi date.
+  const [nanakLabel, setNanakLabel] = useState(() => getNanakshahiDate(new Date())?.label ?? null);
 
   useEffect(() => {
     let active = true;
-    // Resolves null rather than throwing when there is nothing better to show,
-    // so an outage simply leaves the bundled label in place.
-    fetchNanakshahiDate().then((remote) => {
-      if (active && remote?.label) setNanakLabel(remote.label);
+    // Resolves null rather than throwing when there is nothing better to show.
+    fetchNanakshahiDate().then(async (remote) => {
+      if (!active) return;
+      if (remote?.label) {
+        setNanakLabel(remote.label);
+        return;
+      }
+      // No answer from the backend: a year saved on an earlier launch may
+      // still cover today.
+      await hydrateNanakshahiYears();
+      if (active) setNanakLabel(getNanakshahiDate(new Date())?.label ?? null);
     });
     return () => {
       active = false;
@@ -167,7 +176,7 @@ const DashboardHeader = ({
 
   const dateLine = useMemo(() => {
     const now = new Date();
-    return `${formatWeekdayLong(now)} · ${formatDayMonth(now)} · ${nanakLabel}`;
+    return [formatWeekdayLong(now), formatDayMonth(now), nanakLabel].filter(Boolean).join(" · ");
     // STRINGS.getLanguage() so the weekday and month re-localise on a language
     // switch, exactly as the sync label below does.
   }, [nanakLabel, STRINGS.getLanguage()]);

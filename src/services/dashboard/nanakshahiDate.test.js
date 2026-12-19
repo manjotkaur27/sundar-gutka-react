@@ -1,4 +1,4 @@
-import { getNanakshahiDate, fetchNanakshahiDate } from "./nanakshahiDate";
+import { getNanakshahiDate } from "./nanakshahiDate";
 
 jest.mock("@common", () => {
   const { isNetworkFailure } = require("@common/networkFailure");
@@ -10,7 +10,10 @@ jest.mock("@common", () => {
     logMessage,
     logNetworkError: (message, error) =>
       isNetworkFailure(error) ? logMessage(message) : logError(message),
-    constant: { NANAKSHAHI_DATE_API_URL: "https://example.invalid/nanakshahi-date" },
+    constant: {
+      NANAKSHAHI_DATE_API_URL: "https://example.invalid/nanakshahi-date",
+      NANAKSHAHI_YEAR_API_URL: "https://example.invalid/nanakshahi-year",
+    },
   };
 });
 
@@ -19,18 +22,14 @@ const mockWriteCache = jest.fn();
 jest.mock("./dailyCache", () => ({
   readFreshCache: (...a) => mockReadFreshCache(...a),
   writeCache: (...a) => mockWriteCache(...a),
-  localDateStr: () => "2026-08-18",
+  localDateStr: jest.requireActual("./dailyCache").localDateStr,
 }));
 
 const at = (iso) => new Date(`${iso}T12:00:00`);
 
-describe("the bundled Nanakshahi table", () => {
-  // Pinned against the calendar the backend serves, queried per month at
-  // /v1/ns/558/:month/1. The table was previously built on the 2003 calendar
-  // and was a day out for five months of the year — Bhadon, Assu, Katik,
-  // Maghar and Poh — which is exactly the disagreement with the gurpurab list
-  // that moving to one source was meant to end. Offline has to agree with
-  // online or the date changes when the signal drops.
+describe("the date from the SGPC years the app holds", () => {
+  // SGPC's NS 558 month starts, as the backend serves them. Offline has to
+  // agree with online, or the date changes when the signal drops.
   it.each([
     ["2026-03-14", "1 Chet"],
     ["2026-04-14", "1 Vaisakh"],
@@ -57,17 +56,17 @@ describe("the bundled Nanakshahi table", () => {
   });
 
   it("carries a January date back into the previous year's Poh", () => {
-    // Poh begins 16 Dec, so 5 Jan is still Poh — not a month that started
-    // later in the same calendar year.
     expect(getNanakshahiDate(at("2027-01-05")).monthName).toBe("Poh");
   });
 
-  it("never returns a day below 1 or an empty label", () => {
-    ["2026-03-14", "2026-08-16", "2027-01-01", "2027-03-13"].forEach((iso) => {
-      const r = getNanakshahiDate(at(iso));
-      expect(r.day).toBeGreaterThanOrEqual(1);
-      expect(r.label).toMatch(/^\d+ \w+ \(.+\)$/);
-    });
+  it("ends the year on the last day SGPC gives it", () => {
+    expect(getNanakshahiDate(at("2027-03-13")).label).toBe("29 Phagun (ਫੱਗਣ)");
+  });
+
+  // Rather than a date repeated from another year, which could be a day off.
+  it("gives no date outside every year SGPC has published", () => {
+    expect(getNanakshahiDate(at("2027-03-14"))).toBeNull();
+    expect(getNanakshahiDate(at("2026-03-13"))).toBeNull();
   });
 
   it("is tagged local, so a caller can tell it from the served value", () => {
@@ -76,22 +75,49 @@ describe("the bundled Nanakshahi table", () => {
 });
 
 describe("fetchNanakshahiDate", () => {
+  // A fresh module per test: the SGPC year store remembers what it has asked.
+  let fetchDate;
   beforeEach(() => {
     jest.clearAllMocks();
     mockReadFreshCache.mockResolvedValue(null);
+    jest.resetModules();
+    fetchDate = require("./nanakshahiDate").fetchNanakshahiDate;
   });
+
+  // The backend's date route, and its SGPC year route; `years` maps a year to
+  // the response for it (404 when absent).
+  const serve = (date, years = {}) => {
+    global.fetch = jest.fn(async (url) => {
+      const year = String(url).match(/nanakshahi-year\/(\d+)$/);
+      if (!year) return { ok: true, status: 200, json: async () => date };
+      const body = years[year[1]];
+      return body
+        ? { ok: true, status: 200, json: async () => body }
+        : { ok: false, status: 404, json: async () => ({}) };
+    });
+  };
+  // A made-up SGPC 559, a year after 558, for a Samat that gets published.
+  const ns559 = () => {
+    const { BUNDLED_YEARS, addDays } = require("./nanakshahiYears");
+    const [ns558] = BUNDLED_YEARS;
+    return {
+      ...ns558,
+      year: 559,
+      yearLabel: "NS 559",
+      start: addDays(ns558.start, 365),
+      end: addDays(ns558.end, 365),
+      months: ns558.months.map((m) => ({ ...m, start: addDays(m.start, 365) })),
+    };
+  };
 
   afterEach(() => {
     delete global.fetch;
   });
 
   it("returns the served value and caches it for the day", async () => {
-    global.fetch = jest.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ label: "2 Bhadon (ਭਾਦੋਂ)", day: 2, year: 558 }),
-    });
+    serve({ label: "2 Bhadon (ਭਾਦੋਂ)", day: 2, year: 558 });
 
-    await expect(fetchNanakshahiDate()).resolves.toMatchObject({
+    await expect(fetchDate()).resolves.toMatchObject({
       label: "2 Bhadon (ਭਾਦੋਂ)",
       _source: "api",
     });
@@ -102,7 +128,7 @@ describe("fetchNanakshahiDate", () => {
     mockReadFreshCache.mockResolvedValue({ label: "cached", _source: "api" });
     global.fetch = jest.fn();
 
-    await expect(fetchNanakshahiDate()).resolves.toMatchObject({ label: "cached" });
+    await expect(fetchDate()).resolves.toMatchObject({ label: "cached" });
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
@@ -112,19 +138,51 @@ describe("fetchNanakshahiDate", () => {
   it("resolves null when the request fails, rather than throwing", async () => {
     global.fetch = jest.fn().mockRejectedValue(new TypeError("Network request failed"));
 
-    await expect(fetchNanakshahiDate()).resolves.toBeNull();
+    await expect(fetchDate()).resolves.toBeNull();
   });
 
   it("resolves null on a non-OK response", async () => {
     global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 503, json: async () => ({}) });
 
-    await expect(fetchNanakshahiDate()).resolves.toBeNull();
+    await expect(fetchDate()).resolves.toBeNull();
+  });
+
+  // The route answers for any year its source does, published or not, as
+  // shipped app versions expect; only a year SGPC has published is shown.
+  it("resolves null, quietly, for a date in a Samat SGPC has not published", async () => {
+    const { logError, logMessage } = require("@common");
+    serve({ label: "1 Chet (ਚੇਤ)", day: 1, year: 559 });
+
+    await expect(fetchDate()).resolves.toBeNull();
+    expect(mockWriteCache).not.toHaveBeenCalled();
+    expect(logError).not.toHaveBeenCalled();
+    expect(logMessage).not.toHaveBeenCalled();
+  });
+
+  it("shows a date in a newly published Samat once SGPC's table for it loads", async () => {
+    serve({ label: "1 Chet (ਚੇਤ)", day: 1, year: 559 }, { 559: ns559() });
+
+    await expect(fetchDate()).resolves.toMatchObject({ label: "1 Chet (ਚੇਤ)" });
+    expect(mockWriteCache).toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no year", {}],
+    ["year 0", { year: 0 }],
+    ["a fractional year", { year: 558.5 }],
+    ["a year as text", { year: "558" }],
+  ])("resolves null on a date with %s, without asking for a year", async (_l, over) => {
+    serve({ label: "2 Bhadon (ਭਾਦੋਂ)", day: 2, ...over });
+
+    await expect(fetchDate()).resolves.toBeNull();
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(mockWriteCache).not.toHaveBeenCalled();
   });
 
   it("resolves null on a 200 carrying no label, and caches nothing", async () => {
     global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
 
-    await expect(fetchNanakshahiDate()).resolves.toBeNull();
+    await expect(fetchDate()).resolves.toBeNull();
     expect(mockWriteCache).not.toHaveBeenCalled();
   });
 });
