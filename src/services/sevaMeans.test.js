@@ -16,7 +16,7 @@ const mockLogMessage = jest.fn();
 jest.mock("@common", () => {
   const { isNetworkFailure } = require("@common/networkFailure");
   return {
-    constant: { SEVA_MEANS_API_BASE: "https://api.test" },
+    constant: { SEVA_WEB_MEANS_API_BASE: "https://api.test/v2/seva-means" },
     isNetworkFailure,
     logError: (...args) => mockLogError(...args),
     logMessage: (...args) => mockLogMessage(...args),
@@ -45,78 +45,90 @@ describe("langToApi", () => {
 });
 
 describe("getSevaMeansPage", () => {
-  it("fetches, parses to segments, and caches on success", async () => {
+  const HTML = { light: "<!DOCTYPE html><p>Love to code?</p>", dark: "<!DOCTYPE html><p>dark</p>" };
+
+  it("fetches the v2 page and caches its documents on success", async () => {
     global.fetch.mockReturnValue(
       okJson({
+        schema: 2,
         page: "seva-by-coding",
         lang: "en",
         title: "Seva for Coders",
         version: 1,
-        content: '<p class="seva-intro">Love to code?</p>',
+        html: HTML,
       })
     );
 
     const res = await getSevaMeansPage({ page: "coding", lang: "en-US" });
 
     expect(global.fetch).toHaveBeenCalledWith(
-      "https://api.test/seva-by-coding?lang=en",
+      "https://api.test/v2/seva-means/seva-by-coding?lang=en",
       expect.any(Object)
     );
     expect(res.source).toBe("network");
     expect(res.title).toBe("Seva for Coders");
-    expect(res.segments.length).toBeGreaterThan(0);
-    expect(res.segments[0]).toEqual({
-      type: "html",
-      value: expect.stringContaining("Love to code?"),
-    });
+    expect(res.html).toEqual(HTML);
     // Cached for offline use.
     expect(mockStore.get("@seva_means_v1:seva-by-coding:en")).toContain("Love to code?");
   });
 
-  it("falls back to the cached copy when the network fails", async () => {
+  it("falls back to the cached documents when the network fails", async () => {
     mockStore.set(
       "@seva_means_v1:seva-by-qa:pa",
-      JSON.stringify({ content: "<p>ਕੈਸ਼</p>", title: "QA", version: 2, at: Date.now() })
+      JSON.stringify({ html: { light: "<p>ਕੈਸ਼</p>" }, title: "QA", version: 2, at: Date.now() })
     );
     global.fetch.mockRejectedValue(new Error("offline"));
 
     const res = await getSevaMeansPage({ page: "qa", lang: "pa" });
     expect(res.source).toBe("cache");
     expect(res.title).toBe("QA");
-    expect(res.segments.length).toBeGreaterThan(0);
+    expect(res.html.light).toBe("<p>ਕੈਸ਼</p>");
   });
 
-  it("falls back to bundled default content when offline with nothing cached", async () => {
+  it("ignores a cache entry written by an older (v1) build", async () => {
+    mockStore.set(
+      "@seva_means_v1:seva-by-qa:en",
+      JSON.stringify({ content: "<p>old</p>", title: "QA", version: 2, at: Date.now() })
+    );
+    global.fetch.mockRejectedValue(new Error("offline"));
+    const res = await getSevaMeansPage({ page: "qa", lang: "en" });
+    expect(res.source).toBe("fallback");
+    expect(res.html).toBeNull();
+  });
+
+  it("falls back to bundled content (no html) when offline with nothing cached", async () => {
     global.fetch.mockRejectedValue(new Error("offline"));
     const res = await getSevaMeansPage({ page: "social", lang: "en" });
     expect(res.source).toBe("fallback");
+    expect(res.html).toBeNull();
     // Bundled default is a real, non-empty page (never blank).
+    expect(res.title).toBeTruthy();
     expect(res.segments.length).toBeGreaterThan(0);
     expect(mockLogError).toHaveBeenCalled();
   });
 
-  it("treats an empty content body as a failure (not a blank page)", async () => {
-    global.fetch.mockReturnValue(okJson({ content: "   " }));
+  it("treats a response without documents as a failure (not a blank page)", async () => {
+    global.fetch.mockReturnValue(okJson({ html: {} }));
     const res = await getSevaMeansPage({ page: "other", lang: "en" });
     expect(res.source).toBe("fallback");
-    expect(res.segments.length).toBeGreaterThan(0);
+    expect(res.html).toBeNull();
   });
 });
 
 describe("prewarmSevaMeans", () => {
   it("fetches all four pages for the language", async () => {
     global.fetch.mockImplementation((url) =>
-      okJson({ content: `<p>${url}</p>`, title: "t", version: 1 })
+      okJson({ html: { light: `<p>${url}</p>` }, title: "t", version: 1 })
     );
     await prewarmSevaMeans({ lang: "hi" });
     expect(global.fetch).toHaveBeenCalledTimes(4);
     const urls = global.fetch.mock.calls.map((c) => c[0]);
     expect(urls).toEqual(
       expect.arrayContaining([
-        "https://api.test/seva-by-social-media?lang=hi",
-        "https://api.test/seva-by-coding?lang=hi",
-        "https://api.test/seva-by-qa?lang=hi",
-        "https://api.test/seva-by-other?lang=hi",
+        "https://api.test/v2/seva-means/seva-by-social-media?lang=hi",
+        "https://api.test/v2/seva-means/seva-by-coding?lang=hi",
+        "https://api.test/v2/seva-means/seva-by-qa?lang=hi",
+        "https://api.test/v2/seva-means/seva-by-other?lang=hi",
       ])
     );
   });
