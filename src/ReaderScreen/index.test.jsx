@@ -186,6 +186,17 @@ jest.mock("@common/hooks/useBaniLookup", () => ({
 // one stays about the Reader and does not have to mock the whole pothi slice.
 jest.mock("../Pothi/components/AddToPothiSheet", () => () => null);
 
+// A pothi's player and its bani picker sheet have suites of their own;
+// here only what the Reader hands them is checked.
+jest.mock("../Pothi/components/PothiReaderAudio", () => {
+  const { View } = require("react-native");
+  return (props) => <View testID="pothi-audio" {...props} />;
+});
+jest.mock("../Pothi/components/PothiBaniPicker", () => {
+  const { View } = require("react-native");
+  return (props) => <View testID="pothi-bani-picker" {...props} />;
+});
+
 // A pothi read whole: every bani's rows as one array, each bani's first row
 // tagged. Its fetching is covered by useFetchPothi.test.js.
 const mockWholePothi = { shabad: [], isLoading: false };
@@ -1335,17 +1346,65 @@ describe("Reader", () => {
       ];
     });
 
-    it("is headed with the pothi's name and offers no audio, bookmarks or Add to Pothi", () => {
+    it("is headed with the pothi's name and plays the pothi's audio, not a bani's", () => {
       mockState.isAudio = true;
-      const { getByTestId, queryByTestId } = render(
+      const { getByTestId, getByText, queryByTestId } = render(
         <Reader navigation={mockNavigation} route={pothiRoute} />
       );
 
       expect(getByTestId("header-title").props.children).toBe("ਮੇਰੀ ਪੋਥੀ");
-      expect(queryByTestId("bookmark-button")).toBeNull();
       expect(queryByTestId("audio-player")).toBeNull();
+      expect(getByTestId("pothi-audio").props.pothi).toBe(pothi);
+      expect(getByTestId("pothi-audio").props.autoplay).toBe(false);
       expect(queryByTestId("pothi-nav")).toBeNull();
-      expect(getByTestId("bottom-navigation").props.showMusic).toBe(false);
+      expect(getByText("Music")).toBeTruthy();
+    });
+
+    it("hands the pothi's audio Play's autoplay", () => {
+      const { getByTestId } = render(
+        <Reader
+          navigation={mockNavigation}
+          route={{ params: { params: { pothi, autoplay: true } } }}
+        />
+      );
+
+      expect(getByTestId("pothi-audio").props.autoplay).toBe(true);
+    });
+
+    it("asks which bani the bookmark button is for, and opens that bani's Bookmarks", () => {
+      mockWholePothi.shabad = [{ id: "201", sequence: 1, pothiBaniStart: true, pothiBaniId: 2 }];
+      const { getByTestId } = render(<Reader navigation={mockNavigation} route={pothiRoute} />);
+
+      expect(getByTestId("pothi-bani-picker").props.visible).toBe(false);
+      expect(getByTestId("pothi-bani-picker").props.baniIds).toEqual(
+        pothi.banis.map((bani) => Number(bani.id))
+      );
+      act(() => getByTestId("bookmark-button").props.onTouchEnd());
+      expect(getByTestId("pothi-bani-picker").props.visible).toBe(true);
+      expect(mockNavigation.navigate).not.toHaveBeenCalledWith("BOOKMARKS", expect.anything());
+
+      act(() => getByTestId("pothi-bani-picker").props.onPick({ id: 21 }));
+      expect(mockNavigation.navigate).toHaveBeenCalledWith("BOOKMARKS", { id: 21 });
+    });
+
+    it("on iOS, keeps a line picked in Bookmarks as the pothi's reading position", () => {
+      const { Platform } = require("react-native");
+      const { useBookmarks } = require("./hooks");
+      const realOS = Platform.OS;
+      Platform.OS = "ios";
+      try {
+        mockWholePothi.shabad = [{ id: "201", sequence: 1, pothiBaniStart: true, pothiBaniId: 2 }];
+        render(<Reader navigation={mockNavigation} route={pothiRoute} />);
+        mockDispatch.mockClear();
+        const onJump = useBookmarks.mock.calls.at(-1)[3];
+        act(() => onJump("201"));
+        expect(mockDispatch).toHaveBeenCalledWith({
+          type: "SET_POSITION",
+          value: { "pothi-p1": "201" },
+        });
+      } finally {
+        Platform.OS = realOS;
+      }
     });
 
     it("starts in the first bani and follows the bani the page reports", async () => {

@@ -289,17 +289,13 @@ const htmlTemplate = (
     .text-item.pauri-end {
       margin-bottom: 1.1em;
     }
-    /* Read Pothi: each bani is a section headed with its name (loadHTML), and
-       every one after the first is ruled off from the bani before it. The name
-       takes the theme's heading colour, the one Gurbani headings already use. */
-    .pothi-bani + .pothi-bani {
-      margin-top: 1.5em;
-      padding-top: 1em;
-      border-top: 1px solid ${withAlpha(readerTheme.text.gurbaniHeading.color, 0.35)};
-    }
+    /* Read Pothi: each bani is a section opened by its name between two
+       ornaments (loadHTML). The name takes the theme's heading colour, the one
+       Gurbani headings already use, at the size the divider sets. */
     .pothi-bani-heading {
-      margin: 0 0 0.6em;
+      margin: 0;
       padding: 0.2em;
+      font-size: inherit;
       text-align: center;
       font-weight: normal;
       font-family: '${constant.BALOO_PAAJI_SEMI_BOLD}', '${constant.BALOO_PAAJI}';

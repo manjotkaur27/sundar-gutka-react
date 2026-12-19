@@ -1,7 +1,8 @@
 /* eslint-env jest */
 /**
- * Read Pothi: a button above a pothi's bani list opens the Reader with every
- * bani of the pothi, in the pothi's order, as one continuous page.
+ * Read full Pothi: a button above a pothi's bani list opens the Reader with
+ * every bani of the pothi, in the pothi's order, as one continuous page. Play
+ * full Pothi opens it the same way with the pothi's audio playing.
  */
 import React from "react";
 
@@ -49,10 +50,15 @@ jest.mock("@common/hooks/useTokens", () => () => ({
   space: { xs: 4, sm: 8, md: 12, lg: 16 },
   radii: { md: 8 },
 }));
-jest.mock("@common/icons", () => ({ PlusIcon: () => null, ReadIcon: () => null }));
+jest.mock("@common/icons", () => ({
+  PlayIcon: () => null,
+  PlusIcon: () => null,
+  ReadIcon: () => null,
+}));
 jest.mock("@common", () => ({
   actions: { toggleAudio: (value) => ({ type: "TOGGLE_AUDIO", value }) },
-  BaniList: () => null,
+  // The buttons ride above the rows as the list's header.
+  BaniList: ({ ListHeaderComponent }) => ListHeaderComponent ?? null,
   constant: { READER: "Reader" },
   convertToUnicode: (text) => text,
   GradientDivider: () => null,
@@ -60,7 +66,9 @@ jest.mock("@common", () => ({
   showConfirm: jest.fn(),
   StatusBarComponent: () => null,
   STRINGS: {
-    READ_POTHI: "Read Pothi",
+    POTHI_READ_FULL: "Read full Pothi",
+    POTHI_PLAY_FULL: "Play full Pothi · {minutes} min",
+    formatString: (text, values) => text.replace("{minutes}", values.minutes),
     POTHI_ADD_BANIS: "Add banis",
     POTHI_RENAME: "Rename",
     POTHI_DELETE_BANIS: "Delete banis",
@@ -80,6 +88,14 @@ jest.mock("../Pothi/components/AddBanisSheet", () => () => null);
 jest.mock("../Pothi/components/BaniPickRow", () => () => null);
 jest.mock("../Pothi/components/PothiActionsSheet", () => () => null);
 jest.mock("../Pothi/hooks/useDeletePothi", () => () => jest.fn());
+// How many minutes of audio the pothi has; the playlist itself is covered by
+// its own suite.
+let mockAudioMinutes = 0;
+jest.mock("../Pothi/audio/pothiPlaylist", () => ({
+  buildPothiPlaylist: ({ baniIds }) => baniIds.map((baniId) => ({ baniId, track: null })),
+  pothiAudioSeconds: () => mockAudioMinutes * 60,
+  roundedMinutes: (seconds) => Math.round(seconds / 60),
+}));
 
 const bani = (baaniId) => ({ id: `i${baaniId}`, type: "bani", baaniId });
 
@@ -92,16 +108,20 @@ const open = (items, params = { data: [], title: "My pothi", pothiId: "p1" }) =>
   return { screen, navigation };
 };
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockAudioMinutes = 0;
+});
 
 it("opens the Reader with the pothi's banis in the pothi's order, audio off", () => {
   const { screen, navigation } = open([bani(21), bani(2)]);
-  fireEvent.press(screen.getByLabelText("Read Pothi"));
+  fireEvent.press(screen.getByLabelText("Read full Pothi"));
 
   expect(mockDispatch).toHaveBeenCalledWith({ type: "TOGGLE_AUDIO", value: false });
   expect(navigation.navigate).toHaveBeenCalledWith("Reader", {
     key: "Reader-pothi-p1",
     params: {
+      autoplay: false,
       pothi: {
         id: "p1",
         title: "My pothi",
@@ -114,21 +134,42 @@ it("opens the Reader with the pothi's banis in the pothi's order, audio off", ()
   });
 });
 
+it("opens the Reader with the pothi's audio playing from Play full Pothi", () => {
+  mockAudioMinutes = 12;
+  const { screen, navigation } = open([bani(21), bani(2)]);
+  fireEvent.press(screen.getByLabelText("Play full Pothi · 12 min"));
+
+  expect(mockDispatch).toHaveBeenCalledWith({ type: "TOGGLE_AUDIO", value: true });
+  expect(navigation.navigate).toHaveBeenCalledWith(
+    "Reader",
+    expect.objectContaining({
+      key: "Reader-pothi-p1",
+      params: expect.objectContaining({ autoplay: true }),
+    })
+  );
+});
+
+it("offers no Play full Pothi when none of the pothi's banis has audio", () => {
+  const { screen } = open([bani(2)]);
+  expect(screen.getByLabelText("Read full Pothi")).toBeTruthy();
+  expect(screen.queryByText(/Play full Pothi/)).toBeNull();
+});
+
 it("is a button on the screen, not a row of the overflow menu", () => {
   const { screen } = open([bani(2)]);
   expect(screen.queryByTestId("menu")).toBeNull();
-  expect(screen.getByLabelText("Read Pothi")).toBeTruthy();
+  expect(screen.getByLabelText("Read full Pothi")).toBeTruthy();
 
   fireEvent.press(screen.getByLabelText("More actions"));
-  expect(screen.getAllByLabelText("Read Pothi")).toHaveLength(1);
+  expect(screen.getAllByLabelText("Read full Pothi")).toHaveLength(1);
 });
 
 it("is not offered for an empty pothi", () => {
   const { screen } = open([]);
-  expect(screen.queryByLabelText("Read Pothi")).toBeNull();
+  expect(screen.queryByLabelText("Read full Pothi")).toBeNull();
 });
 
 it("is not offered for a bundled folder, which has no pothi to read whole", () => {
   const { screen } = open([], { data: mockBaniListData, title: "AMRIT BAANI" });
-  expect(screen.queryByLabelText("Read Pothi")).toBeNull();
+  expect(screen.queryByLabelText("Read full Pothi")).toBeNull();
 });

@@ -12,10 +12,12 @@ import { getEnglishOverride } from "../../services/banidbV2/englishCache";
 // just a longer array. Nothing about the rendering pipeline, the theme,
 // vishraam, larivaar or the translation toggles has to know a pothi exists.
 //
-// Each bani's first row is tagged `pothiBaniStart`, with the bani's id and its
-// Unicode name, so the page opens a headed section for it. Without that the
-// banis run together with no seam, and neither the reader nor the page can
-// tell where one ends.
+// Each bani's first row is tagged `pothiBaniStart`, with the bani's id, its
+// place in the pothi and its Unicode name, so the page opens a headed section
+// for it. Without that the banis run together with no seam, and neither the
+// reader nor the page can tell where one ends. The section is also what audio
+// sync searches within: every bani numbers its lines from 1, so the bani is
+// what tells two line 12s apart.
 //
 // Fetches run in parallel and are then reassembled in the pothi's own order —
 // a serial loop over a ten-bani pothi is ten round trips to SQLite before the
@@ -92,6 +94,7 @@ const useFetchPothi = (banis) => {
                   ...row,
                   pothiBaniStart: true,
                   pothiBaniId: ids[index],
+                  pothiIndex: index,
                   pothiBaniTitle: titles.get(ids[index]) ?? "",
                 }
               : row

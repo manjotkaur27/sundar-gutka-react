@@ -388,9 +388,23 @@ describe("loadHTML page top margin", () => {
 
 describe("a pothi read whole", () => {
   const POTHI = [
-    { ...SHABAD[0], id: "11", pothiBaniStart: true, pothiBaniId: "4", pothiBaniTitle: "ਜਪੁ <ਜੀ>" },
+    {
+      ...SHABAD[0],
+      id: "11",
+      pothiBaniStart: true,
+      pothiBaniId: "4",
+      pothiIndex: 0,
+      pothiBaniTitle: "ਜਪੁ <ਜੀ>",
+    },
     { ...SHABAD[1], id: "12" },
-    { ...SHABAD[1], id: "21", pothiBaniStart: true, pothiBaniId: "9", pothiBaniTitle: "ਰਹਰਾਸਿ" },
+    {
+      ...SHABAD[1],
+      id: "21",
+      pothiBaniStart: true,
+      pothiBaniId: "9",
+      pothiIndex: 1,
+      pothiBaniTitle: "ਰਹਰਾਸਿ",
+    },
   ];
   const page = (shabad) =>
     loadHTML(shabad, false, "SMALL", "GurbaniAkharTrue", false, false, false, false, light, false);
@@ -408,7 +422,7 @@ describe("a pothi read whole", () => {
     expect(first).toContain('id="11"');
     expect(first).toContain('id="12"');
     expect(first).not.toContain('id="21"');
-    expect(first.trimEnd().endsWith('</section><section class="pothi-bani"')).toBe(true);
+    expect(out).toContain('</section><section class="pothi-bani" data-bani="9">');
     // The last section is closed at the end of the page.
     expect((out.match(/<section /g) || []).length).toBe((out.match(/<\/section>/g) || []).length);
   });
@@ -418,7 +432,20 @@ describe("a pothi read whole", () => {
     expect(out).toContain("ਜਪੁ &lt;ਜੀ&gt;</h2>");
     expect(out).not.toContain("<ਜੀ>");
     const size = fontSizeForReader("SMALL", 1, false, light.typography.fontScale);
-    expect(out).toContain(`<h2 class="pothi-bani-heading" style="font-size: ${size}px;">`);
+    expect(out).toMatch(new RegExp(`class="pothi-divider"[^>]*font-size: ${size}px;`));
+  });
+
+  it("opens each bani with its name between two ornaments, in the heading colour", () => {
+    const out = body(page(POTHI));
+    expect((out.match(/class="pothi-divider"/g) || []).length).toBe(2);
+    expect((out.match(/class="pothi-ornament"/g) || []).length).toBe(4);
+    expect(out).toMatch(/class="pothi-divider"[^>]*color: var\(--gurbani-heading\)/);
+  });
+
+  it("names each divider by the bani's place in the pothi, for the jump to it", () => {
+    const out = body(page(POTHI));
+    expect(out).toContain('id="pothi-bani-0"');
+    expect(out).toContain('id="pothi-bani-1"');
   });
 
   it("adds no sections or headings to a single bani", () => {

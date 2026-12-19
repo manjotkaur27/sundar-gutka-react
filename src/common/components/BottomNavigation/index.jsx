@@ -28,7 +28,6 @@ const BottomNavigation = ({
   // eslint-disable-next-line react/require-default-props
   navigation: propNavigation,
   themed = undefined,
-  showMusic = true,
 }) => {
   const hookNavigation = useNavigation();
   const navigation = propNavigation || hookNavigation;
@@ -232,10 +231,7 @@ const BottomNavigation = ({
     },
   ];
 
-  const navigationItems =
-    context === "reader"
-      ? readerNavigationItems.filter((item) => showMusic || item.key !== "Music")
-      : homeNavigationItems;
+  const navigationItems = context === "reader" ? readerNavigationItems : homeNavigationItems;
 
   return (
     <Animated.View
@@ -361,11 +357,6 @@ BottomNavigation.propTypes = {
    * opened from the Reader does exactly that.
    */
   themed: PropTypes.bool,
-  /**
-   * Offer the reader bar's Music button? False where there is nothing to play —
-   * a pothi read whole, whose page is several banis and no one track.
-   */
-  showMusic: PropTypes.bool,
 };
 
 export default BottomNavigation;

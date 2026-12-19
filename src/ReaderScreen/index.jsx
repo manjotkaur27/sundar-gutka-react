@@ -37,6 +37,8 @@ import {
   trackNavBar,
 } from "@common";
 import AddToPothiSheet from "../Pothi/components/AddToPothiSheet";
+import PothiBaniPicker from "../Pothi/components/PothiBaniPicker";
+import PothiReaderAudio from "../Pothi/components/PothiReaderAudio";
 import useFetchPothi from "../Pothi/hooks/useFetchPothi";
 import {
   Header,
@@ -153,10 +155,17 @@ const Reader = ({ navigation, route }) => {
 
   const webViewRef = useRef(null);
   const { webView } = styles;
-  const { title, id, titleUni, pothiBanis = null, pothi = null } = route.params.params || {};
+  const {
+    title,
+    id,
+    titleUni,
+    pothiBanis = null,
+    pothi = null,
+    autoplay = false,
+  } = route.params.params || {};
   // Read Pothi: every bani of a pothi on one page. `pothi` is
   // `{ id, title, banis }`, each bani `{ id, title, titleUni }`. Null when one
-  // bani is being read.
+  // bani is being read. `autoplay` opens it with its audio playing.
   const readingPothi = pothi && Array.isArray(pothi.banis) && pothi.banis.length > 0 ? pothi : null;
   const pothiBaniByKey = useMemo(
     () => new Map((readingPothi?.banis ?? []).map((bani) => [String(bani.id), bani])),
@@ -198,8 +207,8 @@ const Reader = ({ navigation, route }) => {
     () => (tukLists.length === 1 ? tukLists[0] : tukLists.flat()),
     [tukLists]
   );
-  // A pothi read whole has no track to play: audio belongs to one bani.
-  const isAudioActive = !readingPothi && isAudioFeatureOn && isAudio;
+  // The player is up: the bani's, or for a pothi read whole, the pothi's.
+  const isAudioActive = isAudioFeatureOn && isAudio;
   const pothiIndex = Array.isArray(pothiBanis)
     ? pothiBanis.findIndex((b) => String(b.id) === String(id))
     : -1;
@@ -243,6 +252,12 @@ const Reader = ({ navigation, route }) => {
   // Whether the add-to-pothi sheet is up. Signed out it never opens — see
   // handleAddToPothiPress.
   const [filing, setFiling] = useState(false);
+  // Whether a pothi's "Go to a Bani" sheet is up.
+  const [pickingBani, setPickingBani] = useState(false);
+  const pothiBaniIds = useMemo(
+    () => (readingPothi ? readingPothi.banis.map((bani) => Number(bani.id)) : []),
+    [readingPothi]
+  );
   const readSavedPosition = (entry) => {
     if (!entry) return { elementId: null, sequence: null };
     if (typeof entry === "string") return { elementId: entry, sequence: null };
@@ -323,6 +338,10 @@ const Reader = ({ navigation, route }) => {
   // Seeding them at the resting lift instead would drop both to the page bottom
   // for a frame and then jump.
   const audioLiftAnim = useRef(new Animated.Value(-navChromeHeight)).current;
+  const audioLift = useMemo(
+    () => ({ transform: [{ translateY: audioLiftAnim }] }),
+    [audioLiftAnim]
+  );
   const progressLiftAnim = useRef(new Animated.Value(-(navChromeHeight - 5))).current;
   // The pothi buttons fade with the bars as they slide, rather than vanishing
   // the instant the bars start to go.
@@ -728,9 +747,9 @@ const Reader = ({ navigation, route }) => {
       // were on before opening Bookmarks.
       currentElementIdRef.current = elementId;
       currentSequenceRef.current = null;
-      dispatch(actions.setPosition(elementId, id, null));
+      dispatch(actions.setPosition(elementId, positionKey, null));
     },
-    [dispatch, id, shabad]
+    [dispatch, positionKey, shabad]
   );
 
   useBookmarks(webViewRef, shabad, bookmarkPosition, handleBookmarkJump);
@@ -872,6 +891,15 @@ const Reader = ({ navigation, route }) => {
   // Open signed out: the pothi the shabad is filed into lives on the device
   // until there is an account to carry it. See usePothiSync.
   const handleAddToPothiPress = useCallback(() => setFiling(true), []);
+
+  const openBaniPicker = useCallback(() => setPickingBani(true), []);
+  const closeBaniPicker = useCallback(() => setPickingBani(false), []);
+  // A pothi's banis each keep their own bookmarks and saved Tuks; the one
+  // picked opens on Bookmarks, and a line chosen there comes back to this page.
+  const openPothiBaniBookmarks = useCallback(
+    (bani) => navigation.navigate(constant.BOOKMARKS, { id: bani.id }),
+    [navigation]
+  );
 
   // The bani being read, in the shape the pothi model stores. `id` is coerced
   // because a route param can arrive as a string and every stored `baaniId` is
@@ -1185,9 +1213,10 @@ const Reader = ({ navigation, route }) => {
       <Header
         title={titleText}
         handleBackPress={handleBackPress}
-        // Both act on one bani — its sections and saved Tuks, or filing it into
-        // a pothi — so a pothi read whole offers neither.
-        handleBookmarkPress={readingPothi ? null : handleBookmarkPress}
+        // Bookmarks and filing act on one bani — its sections and saved Tuks,
+        // or filing it into a pothi. A pothi read whole asks which of its banis
+        // to open Bookmarks for, and offers no filing.
+        handleBookmarkPress={readingPothi ? openBaniPicker : handleBookmarkPress}
         handleAddToPothiPress={readingPothi ? null : handleAddToPothiPress}
         isHeader={isHeader}
       />
@@ -1196,6 +1225,14 @@ const Reader = ({ navigation, route }) => {
           Pothi" row that creates a pothi and drops this bani straight into it,
           without leaving the bani being read. */}
       <AddToPothiSheet visible={filing} onClose={() => setFiling(false)} bani={filingBani} />
+      {readingPothi && (
+        <PothiBaniPicker
+          visible={pickingBani}
+          baniIds={pothiBaniIds}
+          onClose={closeBaniPicker}
+          onPick={openPothiBaniBookmarks}
+        />
+      )}
       {isLoading && <Spinner size="small" color={theme.c.primary} />}
       {/* Don't mount the WebView until the shabad has loaded. Mounting on the
           initial empty shabad ([]) renders a placeholder page whose height equals
@@ -1291,9 +1328,20 @@ const Reader = ({ navigation, route }) => {
           ) : null}
         </Animated.View>
       )}
-      {isAudioActive && (
+      {readingPothi && (
+        <PothiReaderAudio
+          pothi={readingPothi}
+          autoplay={autoplay}
+          webViewRef={webViewRef}
+          navigation={navigation}
+          pageLoadTick={webViewLoadTick}
+          liftStyle={audioLift}
+          onActivity={scheduleBarsIdleHide}
+        />
+      )}
+      {isAudioActive && !readingPothi && (
         <Animated.View
-          style={{ transform: [{ translateY: audioLiftAnim }] }}
+          style={audioLift}
           // Touching the audio controls counts as activity — restart the idle
           // countdown so the bars (and the lifted player) don't drop mid-interaction.
           onTouchStart={scheduleBarsIdleHide}
@@ -1369,12 +1417,7 @@ const Reader = ({ navigation, route }) => {
         }}
         style={[styles.bottomChrome, { transform: [{ translateY: navSlideAnim }] }]}
       >
-        <BottomNavigation
-          activeKey={isAudioActive ? "Music" : "Read"}
-          showMusic={!readingPothi}
-          context="reader"
-          visible
-        />
+        <BottomNavigation activeKey={isAudioActive ? "Music" : "Read"} context="reader" visible />
       </Animated.View>
 
       {/* Reading-progress bar — a separate bottom-pinned layer that never hides.

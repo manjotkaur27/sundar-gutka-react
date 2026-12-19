@@ -33,7 +33,9 @@ import {
 import { audioControlBarStyles, MINIMIZED_PLAYER_FOOTPRINT } from "../../style";
 import { useAudioTheme, useAudioThemedStyles } from "../../useAudioTheme";
 import checkLyricsFileAvailable from "../../utils/checkLRC";
+import formatClock from "../../utils/formatClock";
 import { getSequenceFromPosition } from "../../utils/getSequenceFromPosition";
+import { sanitizeDuration, shownDuration } from "../../utils/trackDuration";
 import ActionComponents from "../ActionComponent";
 import AudioSettingsModal from "../AudioSettingsModal";
 import DownloadButton from "../DownloadButton";
@@ -166,16 +168,6 @@ const AudioControlBar = ({
     return unsubscribe;
   }, [navigation, isAudioAutoPlay, isInitialized, currentPlaying?.id, play]);
 
-  const sanitizeDuration = (value) => {
-    const numericValue = Number(value);
-    if (!Number.isFinite(numericValue) || numericValue <= 0) {
-      return 0;
-    }
-    // Guard against corrupted native metadata spikes (e.g., very large bogus values).
-    const MAX_REASONABLE_DURATION_SECONDS = 12 * 60 * 60;
-    return Math.min(numericValue, MAX_REASONABLE_DURATION_SECONDS);
-  };
-
   const sanitizePosition = (value, duration) => {
     const numericValue = Number(value);
     if (!Number.isFinite(numericValue) || numericValue < 0) {
@@ -189,16 +181,7 @@ const AudioControlBar = ({
 
   const getTrackId = (track) => (track?.id != null ? String(track.id) : null);
 
-  // m:ss, and h:mm:ss from an hour up, so a long recording reads 1:32:10 rather than 92:10.
-  const formatTime = (seconds) => {
-    const safeSeconds = sanitizePosition(seconds, 0);
-    const hours = Math.floor(safeSeconds / 3600);
-    const mins = Math.floor((safeSeconds % 3600) / 60);
-    const secs = Math.floor(safeSeconds % 60)
-      .toString()
-      .padStart(2, "0");
-    return hours > 0 ? `${hours}:${mins.toString().padStart(2, "0")}:${secs}` : `${mins}:${secs}`;
-  };
+  const formatTime = (seconds) => formatClock(sanitizePosition(seconds, 0));
 
   // Memoize slider color to avoid recalculating on every render
   const sliderMinTrackColor = useMemo(() => {
@@ -220,16 +203,7 @@ const AudioControlBar = ({
       return;
     }
 
-    const nativeDuration = sanitizeDuration(progress.duration);
-    const manifestDuration = Number(currentPlaying?.trackLengthSec) || 0;
-
-    // Guard against stale ELST atoms in stream-copied/trimmed M4A files:
-    // if the native player reports a duration far beyond the manifest value
-    // (e.g. the edit list still references the original full-file length),
-    // fall back to the manifest value so the slider doesn't collapse.
-    const isNativeSuspect = manifestDuration > 0 && nativeDuration > manifestDuration * 1.1;
-    const nextDuration = isNativeSuspect ? manifestDuration : nativeDuration || 0;
-    setDisplayDuration(nextDuration);
+    setDisplayDuration(shownDuration(progress.duration, currentPlaying?.trackLengthSec));
     setDurationTrackId(currentTrackId);
   }, [currentPlaying?.id, progress.duration]);
 
@@ -821,15 +795,9 @@ const AudioControlBar = ({
                 minimumTrackTintColor={sliderMinTrackColor}
                 maximumTrackTintColor={theme.c.surfaceSelected}
                 disabled={isSeekDisabled}
-                trackStyle={{
-                  height: 6,
-                  borderRadius: 3,
-                }}
+                trackStyle={styles.sliderTrack}
                 thumbTintColor={sliderMinTrackColor}
-                thumbStyle={{
-                  width: 10,
-                  height: 10,
-                }}
+                thumbStyle={styles.sliderThumb}
               />
             </View>
 

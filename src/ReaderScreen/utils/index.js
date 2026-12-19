@@ -241,21 +241,46 @@ const escapeHtml = (text) =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 
+// The ornament either side of a bani's name in a pothi, drawn in the heading
+// colour through currentColor so it follows every reading theme. The right one
+// is the same drawing mirrored.
+const POTHI_ORNAMENT = `<svg class="pothi-ornament" style="display: block; width: 100%; height: auto;" viewBox="40 30 628 166" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M48 100C60 86 82 84 104 100C82 116 60 114 48 100Z" fill="currentColor" stroke="none"/><path d="M100 100H664" stroke-width="9"/><path d="M262 93C226 68 176 49 120 45C150 61 198 84 252 100Z" fill="currentColor" stroke="none"/><path d="M264 107C216 118 172 142 138 184C178 152 220 132 268 118Z" fill="currentColor" stroke="none"/><path d="M298 99C280 86 276 56 296 40C316 25 344 36 341 57C339 71 322 72 318 62"/><circle cx="325" cy="57" r="10" fill="currentColor" stroke="none"/><path d="M298 101C280 114 276 144 296 160C316 175 344 164 341 143C339 129 322 128 318 138"/><circle cx="325" cy="143" r="10" fill="currentColor" stroke="none"/><path d="M300 162C318 182 352 188 392 176C450 158 520 124 580 108C612 100 640 100 664 100" stroke-width="9"/></svg>`;
+
 // A whole pothi on one page (Read Pothi): each bani opens a section of its own,
-// headed with its name, so the reader can see where one bani ends and the next
-// begins. The section is also how the page tells which bani a line is in (see
-// gutkaScript). The name is the Unicode one, set in the Baloo face the page
-// always loads, so it reads correctly whichever bani font is chosen. Sized as a
-// level-1 heading, so it follows the font-size setting with the text.
-const pothiSectionStart = (item, closesPrevious, fontSize, readerTheme) =>
-  `${closesPrevious ? "</section>" : ""}<section class="pothi-bani" data-bani="${escapeHtml(
+// so the reader can see where one bani ends and the next begins. The section is
+// also how the page tells which bani a line is in (see gutkaScript).
+//
+// The section opens with the bani's name between two ornaments. The name is the
+// Unicode one, set in the Baloo face the page always loads, so it reads
+// correctly whichever bani font is chosen. It is sized from the heading level
+// of the page's own font size, so it scales with the Font Size setting and the
+// phone's text size like the lines under it, and it wraps rather than
+// overflowing in a long name or a large size. `id` lets the screen jump to a
+// bani by its place in the pothi.
+const pothiSectionStart = (item, closesPrevious, fontSize, readerTheme, phoneFontScale) => {
+  const { fontScale } = readerTheme.typography;
+  const size = fontSizeForReader(fontSize, 1, false, fontScale, phoneFontScale);
+  // More room above every bani but the first, so the seam between two reads.
+  const margin = item.pothiIndex === 0 ? "0.4em 0 0.5em" : "1.6em 0 0.5em";
+  const box = `display: flex; align-items: center; justify-content: center; gap: 0.4em;`;
+  // The ornaments give way first — down to nothing on a narrow screen at a
+  // large size — and the name never narrower than its longest word, so it
+  // wraps between words and never through one. The page body's
+  // `word-break: break-word` acts as `overflow-wrap: anywhere`, which lets
+  // min-content shrink to a single syllable; `break-word` here still breaks a
+  // word that cannot fit, but leaves min-content at the longest word.
+  const ornament = `flex: 0 1 2.7em; min-width: 0; display: flex;`;
+  const nameStyle = `flex: 0 1 auto; min-width: min-content; text-align: center; word-break: normal; overflow-wrap: break-word;`;
+  return `${closesPrevious ? "</section>" : ""}<section class="pothi-bani" data-bani="${escapeHtml(
     item.pothiBaniId
-  )}"><h2 class="pothi-bani-heading" style="font-size: ${fontSizeForReader(
-    fontSize,
-    1,
-    false,
-    readerTheme.typography.fontScale
-  )}px;">${escapeHtml(item.pothiBaniTitle)}</h2>`;
+  )}">
+    <div id="pothi-bani-${item.pothiIndex}" class="pothi-divider"
+      style="${box} margin: ${margin}; color: var(--gurbani-heading); font-size: ${size}px;">
+      <span style="${ornament}">${POTHI_ORNAMENT}</span>
+      <h2 class="pothi-bani-heading" style="${nameStyle}">${escapeHtml(item.pothiBaniTitle)}</h2>
+      <span style="${ornament} transform: scaleX(-1);">${POTHI_ORNAMENT}</span>
+    </div>`;
+};
 
 export const loadHTML = (
   shabad,
@@ -310,7 +335,13 @@ export const loadHTML = (
         const sequenceData = ` data-sequence='${paragraphId}'`;
         let contentHtml = "";
         if (item.pothiBaniStart) {
-          contentHtml += pothiSectionStart(item, pothiSectionOpen, fontSize, readerTheme);
+          contentHtml += pothiSectionStart(
+            item,
+            pothiSectionOpen,
+            fontSize,
+            readerTheme,
+            phoneFontScale
+          );
           pothiSectionOpen = true;
         }
         contentHtml += `<div id="${item.id}" class='text-item${

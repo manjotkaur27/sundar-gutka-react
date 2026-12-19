@@ -5,7 +5,7 @@ import { Icon } from "@rneui/themed";
 import PropTypes from "prop-types";
 import useBaniTitle from "@common/hooks/useBaniTitle";
 import useTokens from "@common/hooks/useTokens";
-import { PlusIcon, ReadIcon } from "@common/icons";
+import { PlayIcon, PlusIcon, ReadIcon } from "@common/icons";
 import { baniItems, isDefaultPothi } from "@common/pothi/model";
 import { resolveBanis } from "@common/pothi/selectors";
 import {
@@ -20,6 +20,11 @@ import {
 } from "@common";
 import { Button, Row, ScreenHeader, Sheet, Text } from "../common/components/ui";
 import { useBaniList } from "../HomeScreen/hooks";
+import {
+  buildPothiPlaylist,
+  pothiAudioSeconds,
+  roundedMinutes,
+} from "../Pothi/audio/pothiPlaylist";
 import AddBanisSheet from "../Pothi/components/AddBanisSheet";
 import BaniPickRow from "../Pothi/components/BaniPickRow";
 import PothiActionsSheet from "../Pothi/components/PothiActionsSheet";
@@ -126,6 +131,28 @@ const FolderScreen = ({ navigation, route }) => {
     [pothi, baniListData, data]
   );
 
+  // What a pothi's audio would play: each bani's chosen Sevadar at the current
+  // length, read from the stored audio catalogue — the same choice the full
+  // Pothi player and the Reader make. Only a user's pothi offers it.
+  const catalog = useSelector((state) => state.audioCatalog);
+  const audioManifest = useSelector((state) => state.audioManifest);
+  const defaultAudio = useSelector((state) => state.defaultAudio);
+  const baniLength = useSelector((state) => state.baniLength);
+  const audioEntries = useMemo(
+    () =>
+      pothi
+        ? buildPothiPlaylist({
+            baniIds: rows.map((row) => row.id),
+            catalog,
+            audioManifest,
+            defaultAudio,
+            baniLength,
+          })
+        : [],
+    [pothi, rows, catalog, audioManifest, defaultAudio, baniLength]
+  );
+  const audioMinutes = roundedMinutes(pothiAudioSeconds(audioEntries));
+
   useEffect(() => {
     navigation.setOptions({ headerShown: false });
   }, [navigation]);
@@ -191,11 +218,13 @@ const FolderScreen = ({ navigation, route }) => {
 
   // Read Pothi: every bani of the pothi in the Reader as one continuous page,
   // in the pothi's own order, so reading never stops to open the next bani.
-  const readPothi = () => {
-    dispatch(actions.toggleAudio(false));
+  // `autoplay` opens it with the audio playing from the first bani.
+  const readPothi = (autoplay) => {
+    dispatch(actions.toggleAudio(autoplay));
     navigate(constant.READER, {
       key: `Reader-pothi-${pothiId}`,
       params: {
+        autoplay,
         pothi: {
           id: pothiId,
           title,
@@ -208,6 +237,36 @@ const FolderScreen = ({ navigation, route }) => {
       },
     });
   };
+
+  // Above the bani rows and scrolling with them, so at a large text size the
+  // buttons never hold a fixed band of the screen. Stacked full width, so a
+  // label three times the English length still fits on its own line.
+  const fullPothiActions = pothi ? (
+    <View
+      style={{
+        gap: space.md,
+        paddingHorizontal: layout.screenGutter,
+        paddingTop: space.lg,
+        paddingBottom: space.md,
+      }}
+    >
+      <Button
+        title={STRINGS.POTHI_READ_FULL}
+        icon={<ReadIcon size={layout.icon.sm} color={c.onCtaFill ?? c.onPrimary} />}
+        onPress={() => readPothi(false)}
+        fullWidth
+      />
+      {audioMinutes > 0 && (
+        <Button
+          title={STRINGS.formatString(STRINGS.POTHI_PLAY_FULL, { minutes: audioMinutes })}
+          variant="secondary"
+          icon={<PlayIcon size={layout.icon.sm} color={c.accent} />}
+          onPress={() => readPothi(true)}
+          fullWidth
+        />
+      )}
+    </View>
+  ) : null;
 
   // Selecting → a delete button carrying the count, exactly as ManageDownloads
   // does. Otherwise the overflow, and only for a pothi the user owns.
@@ -300,25 +359,7 @@ const FolderScreen = ({ navigation, route }) => {
         ) : null}
       </View>
     ) : (
-      <>
-        {/* Read Pothi sits above the list, outside the overflow, as the screen's
-            main way in. Only for a user's pothi: the whole-pothi page saves its
-            reading position under the pothi's id, which a bundled folder lacks.
-            `secondary` with the icon in `accent`, the colour the variant gives
-            its own label, so both come from the theme in light and dark. */}
-        {pothi ? (
-          <View style={{ paddingHorizontal: layout.screenGutter, paddingVertical: space.sm }}>
-            <Button
-              title={STRINGS.READ_POTHI}
-              variant="secondary"
-              fullWidth
-              icon={<ReadIcon size={layout.icon.sm} color={c.accent} />}
-              onPress={readPothi}
-            />
-          </View>
-        ) : null}
-        <BaniList data={rows} onPress={onPress} showAudio />
-      </>
+      <BaniList data={rows} onPress={onPress} showAudio ListHeaderComponent={fullPothiActions} />
     );
 
   return (

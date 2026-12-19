@@ -50,9 +50,17 @@ describe("useFetchPothi", () => {
     ]);
 
     expect(shabad.map((row) => row.id)).toEqual(["7-0", "7-1", "2-0", "2-1"]);
+    const start = (id, pothiIndex, pothiBaniTitle) => ({
+      id: `${id}-0`,
+      sequence: 1,
+      pothiBaniStart: true,
+      pothiBaniId: id,
+      pothiIndex,
+      pothiBaniTitle,
+    });
     expect(shabad.filter((row) => row.pothiBaniStart)).toEqual([
-      { id: "7-0", sequence: 1, pothiBaniStart: true, pothiBaniId: 7, pothiBaniTitle: "ਜਪੁ" },
-      { id: "2-0", sequence: 1, pothiBaniStart: true, pothiBaniId: 2, pothiBaniTitle: "ਰਹਰਾਸਿ" },
+      start(7, 0, "ਜਪੁ"),
+      start(2, 1, "ਰਹਰਾਸਿ"),
     ]);
   });
 
@@ -69,8 +77,17 @@ describe("useFetchPothi", () => {
       { id: 5, titleUni: "x" },
       { id: 9, titleUni: "y" },
     ]);
+    // Still the pothi's second bani: the page's jump to it and the player's
+    // place for it count the bani that failed.
     expect(shabad).toEqual([
-      { id: "9-0", sequence: 1, pothiBaniStart: true, pothiBaniId: 9, pothiBaniTitle: "y" },
+      {
+        id: "9-0",
+        sequence: 1,
+        pothiBaniStart: true,
+        pothiBaniId: 9,
+        pothiIndex: 1,
+        pothiBaniTitle: "y",
+      },
     ]);
   });
 

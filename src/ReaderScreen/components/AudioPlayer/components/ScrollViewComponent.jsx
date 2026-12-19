@@ -29,6 +29,22 @@ export const isOfflineAvailable = (track, downloadRegistry) => {
 
 const byDisplayNameAlpha = (a, b) => (a.displayName || "").localeCompare(b.displayName || "");
 
+/**
+ * Downloaded tracks first (alphabetical), then non-downloaded (alphabetical) —
+ * so offline-playable reciters are always easiest to find at the top.
+ */
+export const splitByDownloaded = (tracks, downloadRegistry) => {
+  const downloadedTracks = [];
+  const nonDownloadedTracks = [];
+  tracks.forEach((track) => {
+    if (isOfflineAvailable(track, downloadRegistry)) downloadedTracks.push(track);
+    else nonDownloadedTracks.push(track);
+  });
+  downloadedTracks.sort(byDisplayNameAlpha);
+  nonDownloadedTracks.sort(byDisplayNameAlpha);
+  return { downloadedTracks, nonDownloadedTracks };
+};
+
 const ScrollViewComponent = ({
   tracks,
   selectedTrack = null,
@@ -48,19 +64,10 @@ const ScrollViewComponent = ({
   const { scrollViewProps, Indicator } = useCustomScrollbar(readerTheme.scrollbar.thumb);
   const downloadRegistry = useSelector((s) => s.downloadRegistry);
 
-  // Downloaded tracks first (alphabetical), then non-downloaded (alphabetical) —
-  // so offline-playable reciters are always easiest to find at the top.
-  const { downloadedTracks, nonDownloadedTracks } = useMemo(() => {
-    const downloaded = [];
-    const nonDownloaded = [];
-    tracks.forEach((track) => {
-      if (isOfflineAvailable(track, downloadRegistry)) downloaded.push(track);
-      else nonDownloaded.push(track);
-    });
-    downloaded.sort(byDisplayNameAlpha);
-    nonDownloaded.sort(byDisplayNameAlpha);
-    return { downloadedTracks: downloaded, nonDownloadedTracks: nonDownloaded };
-  }, [tracks, downloadRegistry]);
+  const { downloadedTracks, nonDownloadedTracks } = useMemo(
+    () => splitByDownloaded(tracks, downloadRegistry),
+    [tracks, downloadRegistry]
+  );
 
   const renderTrack = (track) => {
     const downloaded = isOfflineAvailable(track, downloadRegistry);

@@ -40,10 +40,11 @@ describe("the flush sheet presentation is scoped to Settings", () => {
       .sort();
     // The single-choice chooser every settings row opens; Translations, which
     // is multi-select so it cannot use SelectSheet but must look identical to
-    // it; and the pothi overflow, which is the same thing — a short list of
-    // actions in edge-to-edge `Row`s with dividers.
+    // it; and the pothi overflow and a pothi's Go to a Bani, which are the same
+    // thing — a short list in edge-to-edge `Row`s with dividers.
     expect(callers).toEqual([
       "FolderScreen/FolderScreen.jsx",
+      "Pothi/components/PothiBaniPicker.jsx",
       "Settings/components/comon/SelectSheet.jsx",
       "Settings/components/translation.jsx",
     ]);

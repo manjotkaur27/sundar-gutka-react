@@ -263,13 +263,52 @@ export const createReminder = async (notification, sound, isTransliteration = fa
 };
 
 /**
+ * Runs every write to the reminder schedule one at a time, in call order.
+ *
+ * On Android notifee does not order a cancel against a later create: a
+ * cancel's promise settles before its database delete has run, and that delete
+ * and a create's insert run on a thread pool with no ordering between them.
+ * On a cold start the launch re-arm and the foreground re-arm both run, and
+ * when they overlapped one pass's delete landed after the other's insert. The
+ * alarm stayed set with its stored notification gone, so at the reminder's
+ * time notifee logged "no notification data was found", posted nothing, and
+ * did not schedule the next day's either.
+ */
+let scheduleQueue = Promise.resolve();
+const inScheduleQueue = (task) => {
+  const run = scheduleQueue.then(task);
+  scheduleQueue = run.catch(() => {});
+  return run;
+};
+
+/**
+ * Makes the scheduled triggers exactly `reminders`.
+ *
+ * Writes first, then cancels only the ids no longer wanted. Each reminder has
+ * a stable id, and writing an id notifee already holds replaces its stored row
+ * and its alarm, so nothing has to be cleared beforehand — and a cancel never
+ * names an id that was just written, which cancelling everything and then
+ * creating cannot promise. It also means an app killed part-way through (swiped
+ * away during launch) still has its previous schedule, where cancelling first
+ * left it with no alarms at all.
+ */
+const writeSchedule = async (reminders, sound, isTransliteration) => {
+  const scheduledIds = await notifee.getTriggerNotificationIds();
+  await Promise.all(
+    reminders.map((reminder) => createReminder(reminder, sound, isTransliteration))
+  );
+  const wanted = new Set(reminders.map(reminderNotificationId));
+  const stale = scheduledIds.filter((id) => !wanted.has(id));
+  if (stale.length > 0) await notifee.cancelTriggerNotifications(stale);
+};
+
+/**
  * Rewrites the pending schedule without disturbing anything already on screen.
  *
- * `updateReminders` calls `cancelAllNotifications()`, which clears DELIVERED
- * notifications as well as pending triggers. That is right when the user has
- * just changed a setting, but wrong for the periodic re-arm: it would wipe the
- * reminder currently sitting in the shade before the user had read it. This
- * cancels only the TRIGGERS.
+ * `updateReminders` also clears DELIVERED notifications. That is right when
+ * the user has just changed a setting, but wrong for the periodic re-arm: it
+ * would wipe the reminder currently sitting in the shade before the user had
+ * read it. This touches only the TRIGGERS.
  *
  * Silent by design — it runs on app launch, where a permission prompt would be
  * ambush. If exact alarms are not permitted it simply does nothing; the
@@ -277,24 +316,22 @@ export const createReminder = async (notification, sound, isTransliteration = fa
  *
  * @returns {Promise<number>} how many reminders were re-armed.
  */
-export const rearmReminders = async (sound, remindersList, isTransliteration = false) => {
-  if (!(await canScheduleExactAlarms())) return 0;
+export const rearmReminders = (sound, remindersList, isTransliteration = false) =>
+  inScheduleQueue(async () => {
+    if (!(await canScheduleExactAlarms())) return 0;
 
-  let reminders;
-  try {
-    reminders = JSON.parse(remindersList).filter((item) => item.enabled);
-  } catch (error) {
-    logError(error);
-    return 0;
-  }
-  if (reminders.length === 0) return 0;
+    let reminders;
+    try {
+      reminders = JSON.parse(remindersList).filter((item) => item.enabled);
+    } catch (error) {
+      logError(error);
+      return 0;
+    }
+    if (reminders.length === 0) return 0;
 
-  await notifee.cancelTriggerNotifications();
-  await Promise.all(
-    reminders.map((reminder) => createReminder(reminder, sound, isTransliteration))
-  );
-  return reminders.length;
-};
+    await writeSchedule(reminders, sound, isTransliteration);
+    return reminders.length;
+  });
 
 export const resetBadgeCount = async () => {
   await notifee.setBadgeCount(0);
@@ -310,18 +347,18 @@ export const removeAllDeliveredNotifications = async () => {
   await notifee.cancelDisplayedNotification();
 };
 
-export const cancelAllReminders = async () => {
+const clearDisplayedReminders = async () => {
   resetBadgeCount();
-  await notifee.cancelAllNotifications();
+  await notifee.cancelDisplayedNotifications();
 };
 
-export const updateReminders = async (
-  remindersOn,
-  sound,
-  remindersList,
-  isTransliteration = false
-) => {
-  await cancelAllReminders();
+export const cancelAllReminders = () =>
+  inScheduleQueue(async () => {
+    await clearDisplayedReminders();
+    await writeSchedule([]);
+  });
+
+const applyRemindersSetting = async (remindersOn, sound, remindersList, isTransliteration) => {
   const channels = [
     {
       id: constant.SOUND,
@@ -357,27 +394,29 @@ export const updateReminders = async (
   // with near-identical entries the app no longer posts to.
   await pruneStaleChannels(channelIds);
 
-  if (!remindersOn) return { scheduled: 0, blocked: false };
-
-  const array = JSON.parse(remindersList);
-  const reminders = array.filter((item) => item.enabled); // Filter only enabled reminders
-
-  // Nothing to schedule — don't send the user to a permission screen for it.
-  if (reminders.length === 0) return { scheduled: 0, blocked: false };
+  const reminders = remindersOn
+    ? JSON.parse(remindersList).filter((item) => item.enabled) // Filter only enabled reminders
+    : [];
 
   // Ask BEFORE scheduling. Without the exact-alarm permission every
-  // createTriggerNotification below is a silent no-op, so the app would report
-  // reminders as on while the OS had none registered.
-  if (!(await canScheduleExactAlarms())) {
-    logMessage("updateReminders: exact alarms not permitted; nothing scheduled");
-    return { scheduled: 0, blocked: true };
-  }
+  // createTriggerNotification is a silent no-op, so the app would report
+  // reminders as on while the OS had none registered. Not asked when there is
+  // nothing to schedule — don't send the user to a permission screen for it.
+  const blocked = reminders.length > 0 && !(await canScheduleExactAlarms());
+  if (blocked) logMessage("updateReminders: exact alarms not permitted; nothing scheduled");
 
-  await Promise.all(
-    reminders.map((reminder) => createReminder(reminder, sound, isTransliteration))
-  );
-  return { scheduled: reminders.length, blocked: false };
+  // Switched off, nothing enabled, or not permitted: the empty schedule
+  // cancels whatever is still set.
+  const scheduled = blocked ? [] : reminders;
+  await writeSchedule(scheduled, sound, isTransliteration);
+  return { scheduled: scheduled.length, blocked };
 };
+
+export const updateReminders = (remindersOn, sound, remindersList, isTransliteration = false) =>
+  inScheduleQueue(async () => {
+    await clearDisplayedReminders();
+    return applyRemindersSetting(remindersOn, sound, remindersList, isTransliteration);
+  });
 
 // Explicitly prompt for notification permission (Android 13+ POST_NOTIFICATIONS /
 // iOS alert). Used before the first download so the foreground-service download

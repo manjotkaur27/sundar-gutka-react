@@ -266,6 +266,15 @@ export const audioControlBarStyles = (theme) => ({
     position: "relative",
     justifyContent: "center",
   },
+  // The seek slider's rail and its dot, shared by every player.
+  sliderTrack: {
+    height: 6,
+    borderRadius: 3,
+  },
+  sliderThumb: {
+    width: 10,
+    height: 10,
+  },
   timeRow: {
     flexDirection: "row",
     justifyContent: "space-between",

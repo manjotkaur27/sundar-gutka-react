@@ -685,9 +685,10 @@ ${listener}.addEventListener(
       if(!element){
         return;
       }
-        // Manually scroll to the bookmarked element because location.hash is unreliable inside WebView HTML
+        // Manually scroll to the bookmarked element because location.hash is unreliable inside WebView HTML.
+        // "instant" lands at once, for a jump made while the page is being resized, which cancels a smooth scroll.
       scrollTarget.scrollIntoView({
-        behavior: "smooth",
+        behavior: message.behavior === "instant" ? "auto" : "smooth",
         block: "start",
         inline: "nearest"
       });
@@ -826,12 +827,18 @@ ${listener}.addEventListener(
       }
       
       let element = null;
-      
+
+      // A pothi holds several banis, each numbering its lines from 1, so the
+      // line is looked for only inside the playing bani's section. A single
+      // bani sends no bani and is searched whole, as before.
+      const baniNumber = parseInt(message.bani, 10);
+      const scope = Number.isInteger(baniNumber) ? '.pothi-bani[data-bani="' + baniNumber + '"] ' : '';
+
       if (isParagraphMode) {
         // Use CSS selector trick with pipe delimiters for instant match
-        element = document.querySelector('[data-sequences*="|' + sequenceNumber + '|"]');
+        element = document.querySelector(scope + '[data-sequences*="|' + sequenceNumber + '|"]');
       } else {
-        element = document.querySelector('[data-sequence="' + sequenceNumber + '"]');
+        element = document.querySelector(scope + '[data-sequence="' + sequenceNumber + '"]');
       }
       
       if (element) {

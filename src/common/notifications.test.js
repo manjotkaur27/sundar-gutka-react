@@ -4,6 +4,7 @@ import { navy } from "@theme/palette";
 import { logError } from "./firebase/crashlytics";
 import {
   canScheduleExactAlarms,
+  cancelAllReminders,
   channelIdFor,
   createReminder,
   iosSoundName,
@@ -27,7 +28,9 @@ jest.mock("@notifee/react-native", () => ({
     deleteChannel: jest.fn().mockResolvedValue(undefined),
     createTriggerNotification: jest.fn().mockResolvedValue(undefined),
     cancelAllNotifications: jest.fn().mockResolvedValue(undefined),
+    cancelDisplayedNotifications: jest.fn().mockResolvedValue(undefined),
     cancelTriggerNotifications: jest.fn().mockResolvedValue(undefined),
+    getTriggerNotificationIds: jest.fn().mockResolvedValue([]),
     setBadgeCount: jest.fn().mockResolvedValue(undefined),
     getNotificationSettings: jest.fn(),
     requestPermission: jest.fn(),
@@ -77,6 +80,14 @@ describe("exact-alarm permission gate", () => {
     expect(notifee.createTriggerNotification).not.toHaveBeenCalled();
   });
 
+  it("cancels what was scheduled before when the OS has taken the permission away", async () => {
+    allowAlarms(false);
+    notifee.getTriggerNotificationIds.mockResolvedValueOnce(["reminder-1"]);
+    await updateReminders(true, "default", listOf(reminder()));
+
+    expect(notifee.cancelTriggerNotifications).toHaveBeenCalledWith(["reminder-1"]);
+  });
+
   it("schedules every enabled reminder once granted", async () => {
     allowAlarms(true);
     const result = await updateReminders(
@@ -110,11 +121,13 @@ describe("exact-alarm permission gate", () => {
 
   it("clears the schedule when reminders are switched off, without prompting", async () => {
     allowAlarms(false);
+    notifee.getTriggerNotificationIds.mockResolvedValueOnce(["reminder-1", "reminder-2"]);
     const result = await updateReminders(false, "default", listOf(reminder()));
 
     expect(result).toEqual({ scheduled: 0, blocked: false });
-    expect(notifee.cancelAllNotifications).toHaveBeenCalled();
+    expect(notifee.cancelTriggerNotifications).toHaveBeenCalledWith(["reminder-1", "reminder-2"]);
     expect(notifee.createTriggerNotification).not.toHaveBeenCalled();
+    expect(notifee.getNotificationSettings).not.toHaveBeenCalled();
   });
 
   it("is an Android-only concept — iOS never blocks", async () => {
@@ -230,9 +243,11 @@ describe("re-arming on app foreground", () => {
   });
 
   it("cancels only TRIGGERS, never what is already on screen", async () => {
+    notifee.getTriggerNotificationIds.mockResolvedValueOnce(["reminder-9"]);
     await rearmReminders("default", listOf(reminder()));
-    expect(notifee.cancelTriggerNotifications).toHaveBeenCalled();
-    // cancelAllNotifications would dismiss the reminder the user is reading.
+    expect(notifee.cancelTriggerNotifications).toHaveBeenCalledWith(["reminder-9"]);
+    // Either of these would dismiss the reminder the user is reading.
+    expect(notifee.cancelDisplayedNotifications).not.toHaveBeenCalled();
     expect(notifee.cancelAllNotifications).not.toHaveBeenCalled();
   });
 
@@ -264,9 +279,96 @@ describe("changing the sound rewrites what is already scheduled", () => {
     expect(notification.ios.sound).toBe("wake_up_jap.caf");
   });
 
-  it("clears the old schedule first, so no reminder fires twice", async () => {
+  it("rewrites a reminder under the id it already has, so it never fires twice", async () => {
+    notifee.getTriggerNotificationIds.mockResolvedValueOnce(["reminder-1"]);
     await updateReminders(true, "wake_up_jap.mp3", listOf(reminder()));
-    expect(notifee.cancelAllNotifications).toHaveBeenCalled();
+
+    expect(notifee.createTriggerNotification.mock.calls[0][0].id).toBe("reminder-1");
+    expect(notifee.cancelTriggerNotifications).not.toHaveBeenCalled();
+  });
+
+  it("clears reminders already on screen, since the user has just changed a setting", async () => {
+    await updateReminders(true, "wake_up_jap.mp3", listOf(reminder()));
+    expect(notifee.cancelDisplayedNotifications).toHaveBeenCalled();
+  });
+});
+
+// notifee does not order a cancel against a later create on Android: the
+// cancel's database delete can run after the create's insert. On a cold start
+// the launch and foreground re-arms overlapped, the delete won, and the alarm
+// fired with nothing stored ("no notification data was found") — the reminder
+// was silently skipped, and so was every day after it until the next launch.
+describe("schedule writes cannot wipe a reminder they have just written", () => {
+  beforeEach(() => allowAlarms(true));
+
+  const deferred = () => {
+    let resolve;
+    const promise = new Promise((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  };
+
+  it("never cancels a reminder it is writing", async () => {
+    notifee.getTriggerNotificationIds.mockResolvedValueOnce(["reminder-1", "reminder-2"]);
+    await rearmReminders("default", listOf(reminder()));
+
+    expect(notifee.cancelTriggerNotifications).toHaveBeenCalledTimes(1);
+    expect(notifee.cancelTriggerNotifications).toHaveBeenCalledWith(["reminder-2"]);
+  });
+
+  it("cancels a reminder that was turned off", async () => {
+    notifee.getTriggerNotificationIds.mockResolvedValueOnce(["reminder-1", "reminder-2"]);
+    await updateReminders(
+      true,
+      "default",
+      listOf(reminder(), reminder({ key: 2, id: 2, enabled: false }))
+    );
+
+    expect(notifee.cancelTriggerNotifications).toHaveBeenCalledWith(["reminder-2"]);
+  });
+
+  it("cancels a trigger left under an id from before ids were stable", async () => {
+    notifee.getTriggerNotificationIds.mockResolvedValueOnce(["Xk2fP9"]);
+    await rearmReminders("default", listOf(reminder()));
+
+    expect(notifee.cancelTriggerNotifications).toHaveBeenCalledWith(["Xk2fP9"]);
+  });
+
+  it("runs overlapping writes one after the other, in call order", async () => {
+    const firstCreate = deferred();
+    notifee.createTriggerNotification.mockReturnValueOnce(firstCreate.promise);
+
+    const launch = rearmReminders("default", listOf(reminder()));
+    const foreground = rearmReminders("default", listOf(reminder()));
+    await new Promise(setImmediate);
+
+    // The second pass has not started while the first is still writing.
+    expect(notifee.getTriggerNotificationIds).toHaveBeenCalledTimes(1);
+
+    firstCreate.resolve();
+    await Promise.all([launch, foreground]);
+
+    expect(notifee.getTriggerNotificationIds).toHaveBeenCalledTimes(2);
+    const [firstWrite] = notifee.createTriggerNotification.mock.invocationCallOrder;
+    const [, secondRead] = notifee.getTriggerNotificationIds.mock.invocationCallOrder;
+    expect(firstWrite).toBeLessThan(secondRead);
+  });
+
+  it("does not let a failed write hold up the ones queued behind it", async () => {
+    notifee.getTriggerNotificationIds.mockRejectedValueOnce(new Error("bridge died"));
+
+    await expect(rearmReminders("default", listOf(reminder()))).rejects.toThrow("bridge died");
+    expect(await rearmReminders("default", listOf(reminder()))).toBe(1);
+  });
+
+  it("turning reminders off cancels every scheduled one and clears the shade", async () => {
+    notifee.getTriggerNotificationIds.mockResolvedValueOnce(["reminder-1", "reminder-23"]);
+    await cancelAllReminders();
+
+    expect(notifee.cancelTriggerNotifications).toHaveBeenCalledWith(["reminder-1", "reminder-23"]);
+    expect(notifee.cancelDisplayedNotifications).toHaveBeenCalled();
+    expect(notifee.createTriggerNotification).not.toHaveBeenCalled();
   });
 });
 
