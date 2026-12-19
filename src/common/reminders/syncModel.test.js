@@ -4,8 +4,11 @@ import {
   buildSyncPayload,
   diffReminders,
   emptyRemindersSync,
+  isEmptyAccount,
+  isFirstSyncWithAccount,
   itemFromRow,
   parseReminders,
+  readOnlySyncPayload,
   sameSchedule,
   toWire,
 } from "./syncModel";
@@ -157,5 +160,26 @@ describe("itemFromRow / sameSchedule", () => {
     expect(sameSchedule([item()], [item({ gurmukhi: "x" })])).toBe(true);
     expect(sameSchedule([item()], [item({ time: "5:31 AM" })])).toBe(false);
     expect(sameSchedule([item()], [])).toBe(false);
+  });
+});
+
+describe("first sync with an account", () => {
+  it("is the first until a sync has stored the server's watermark", () => {
+    expect(isFirstSyncWithAccount(emptyRemindersSync())).toBe(true);
+    expect(isFirstSyncWithAccount(undefined)).toBe(true);
+    expect(isFirstSyncWithAccount({ ...emptyRemindersSync(), lastSyncedAt: 70 })).toBe(false);
+  });
+
+  it("counts an account as empty only with no reminders, no deletions and no saved settings", () => {
+    const none = { reminders: [], deletedBaniIds: [], settings: null, syncedAt: 1 };
+    expect(isEmptyAccount(none)).toBe(true);
+    expect(isEmptyAccount({ ...none, reminders: [{ baniId: 2 }] })).toBe(false);
+    // Every reminder deleted is still the account's choice, not an empty account.
+    expect(isEmptyAccount({ ...none, deletedBaniIds: [2] })).toBe(false);
+    expect(isEmptyAccount({ ...none, settings: { enabled: false, sound: "default" } })).toBe(false);
+  });
+
+  it("reads the account without sending anything that could change it", () => {
+    expect(readOnlySyncPayload()).toEqual({ reminders: [], lastSyncedAt: 0 });
   });
 });

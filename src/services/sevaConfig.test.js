@@ -8,7 +8,7 @@ const mockLogMessage = jest.fn();
 jest.mock("@common", () => {
   const { isNetworkFailure } = require("@common/networkFailure");
   return {
-    constant: { SEVA_CONFIG_API_URL: "https://api.test/seva/config" },
+    constant: { SEVA_WEB_CONFIG_API_URL: "https://api.test/v2/seva/config" },
     isNetworkFailure,
     logError: (...args) => mockLogError(...args),
     logMessage: (...args) => mockLogMessage(...args),
@@ -114,6 +114,44 @@ describe("sevaConfig", () => {
       mockFetchOnce({ version: 1, country: "US", payment: {}, redDot: 0, content: "" });
       const config = await getSevaConfig();
       expect(config.countryCode).toBeNull();
+    });
+  });
+
+  describe("getSevaConfig — v2 full-HTML documents", () => {
+    const HTML = { light: "<!DOCTYPE html><p>light</p>", dark: "<!DOCTYPE html><p>dark</p>" };
+
+    it("calls the v2 endpoint and exposes the per-theme documents", async () => {
+      mockFetchOnce({ schema: 2, version: 3, country: "US", payment: {}, redDot: 0, html: HTML });
+      const config = await getSevaConfig("pa");
+      expect(global.fetch).toHaveBeenCalledWith(
+        expect.stringContaining("https://api.test/v2/seva/config?v="),
+        expect.any(Object)
+      );
+      expect(global.fetch.mock.calls[0][0]).toContain("lang=pa");
+      expect(config.html).toEqual(HTML);
+      expect(config.source).toBe("network");
+    });
+
+    it("replays the cached documents offline", async () => {
+      mockFetchOnce({ schema: 2, version: 3, country: "US", payment: {}, redDot: 0, html: HTML });
+      await getSevaConfig("en");
+      global.fetch = jest.fn().mockRejectedValue(new Error("offline"));
+      const config = await getSevaConfig("en");
+      expect(config.source).toBe("cache");
+      expect(config.html).toEqual(HTML);
+    });
+
+    it("html is null offline with nothing cached (screen renders its bundled document)", async () => {
+      global.fetch = jest.fn().mockRejectedValue(new Error("offline"));
+      const config = await getSevaConfig("en");
+      expect(config.source).toBe("fallback");
+      expect(config.html).toBeNull();
+    });
+
+    it("ignores a malformed html field", async () => {
+      mockFetchOnce({ schema: 2, version: 3, country: "US", payment: {}, redDot: 0, html: "nope" });
+      const config = await getSevaConfig("en");
+      expect(config.html).toBeNull();
     });
   });
 

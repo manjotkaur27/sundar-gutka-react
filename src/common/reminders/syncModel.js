@@ -68,6 +68,21 @@ export const diffReminders = (prevItems, nextItems) => {
 };
 
 /**
+ * True until this device has finished a sync with the signed-in account. The
+ * server's watermark is never 0, and the slice is cleared whenever an account
+ * leaves the device, so this is "first sync with this account here" — the
+ * reminders counterpart of the dashboard's restore marker.
+ */
+export const isFirstSyncWithAccount = (meta) => !meta?.lastSyncedAt;
+
+/** A first read of the account: no reminders, no deletions, no settings ever saved. */
+export const isEmptyAccount = (result) =>
+  !result?.reminders?.length && !result?.deletedBaniIds?.length && !result?.settings;
+
+/** A bulk-sync body that sends nothing, so the answer is the account's copy as it stands. */
+export const readOnlySyncPayload = () => ({ reminders: [], lastSyncedAt: 0 });
+
+/**
  * The bulk-sync body: every local reminder with the clock it was last changed
  * at, every unconfirmed deletion, and the settings only if this device has
  * changed them — an untouched device must never overwrite another's choice.

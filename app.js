@@ -42,6 +42,7 @@ import useAudioCatalogSync from "./src/common/services/useAudioCatalogSync";
 import toastConfig from "./src/common/toastConfig";
 import { TrackPlayerSetup } from "./src/common/TrackPlayerUtils";
 import Navigation from "./src/navigation";
+import useInAppUpdate from "./src/services/appUpdate/useInAppUpdate";
 import useDashboardSync from "./src/services/dashboard/useDashboardSync";
 import { reportRecentExits } from "./src/services/diagnostics/exitReasons";
 import usePushRegistration from "./src/services/push/usePushRegistration";
@@ -78,6 +79,9 @@ const GlobalServices = () => {
   // topics current, and shows foreground messages. Mounted here so it runs
   // on every screen and before the user has opened anything.
   usePushRegistration();
+  // Offers a newer version of the app: Play's in-app update on Android, the
+  // App Store page on iOS. See services/appUpdate.
+  useInAppUpdate();
   // Reading themes from the backend, merged over the bundled set on every
   // screen that resolves a theme.
   useRemoteThemesSync();
@@ -208,17 +212,42 @@ const App = () => {
   //
   // The payload is reshaped into the notifee detail that navigateTo reads, so
   // one router serves every source: reminders, app-drawn campaigns and these.
+  // The messageId goes along as the id: on iOS the tap that launched the app
+  // reaches both handlers below, and navigateTo acts on it once.
   useEffect(() => {
     const messaging = getMessaging();
     const open = (remoteMessage) => {
       if (remoteMessage) {
         resetBadgeCount();
-        navigateTo({ notification: { data: remoteMessage.data } }).catch(logError);
+        navigateTo({
+          notification: { id: remoteMessage.messageId, data: remoteMessage.data },
+        }).catch(logError);
       }
     };
+    const readInitial = () => getInitialNotification(messaging).then(open).catch(logError);
 
-    getInitialNotification(messaging).then(open).catch(logError);
-    return onNotificationOpenedApp(messaging, open);
+    // On Android, React Native Firebase reads the launching tap from the
+    // current Activity, and on a cold start the JS can ask before React Native
+    // has one: it logs "The current activity is not ready", answers null, and
+    // the tap's route is lost. React Native records the Activity in the same
+    // step that makes the app active (ReactContext.onHostResume), so asking
+    // once AppState is active always finds it.
+    let waitForActive = null;
+    if (Platform.OS === "android" && AppState.currentState !== "active") {
+      waitForActive = AppState.addEventListener("change", (state) => {
+        if (state !== "active") return;
+        waitForActive.remove();
+        waitForActive = null;
+        readInitial();
+      });
+    } else {
+      readInitial();
+    }
+    const unsubscribe = onNotificationOpenedApp(messaging, open);
+    return () => {
+      waitForActive?.remove();
+      unsubscribe();
+    };
   }, []);
 
   return (

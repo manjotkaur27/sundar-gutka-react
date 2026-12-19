@@ -53,6 +53,7 @@ import { clearUserData } from "../actions";
 import constant from "../constant";
 import { logError } from "../firebase/crashlytics";
 import { cancelAllReminders } from "../notifications";
+import { clearingAccountData } from "../sync/accountBoundary";
 
 // Which account the data currently on this device belongs to. Email, because
 // that is what the backend resolves an SSO token to (its auth guard upserts the
@@ -105,7 +106,11 @@ export const purgeLocalUserData = async (dispatch) => {
   // Deliberately does NOT touch the analytics database any more. Switching
   // accounts changes which FILE is open (switchAnalyticsAccount below); the
   // outgoing account's history stays exactly where it is.
-  dispatch(clearUserData());
+  //
+  // Marked as an account boundary so the sync watchers do not queue the wipe
+  // as the user deleting everything (see sync/accountBoundary). The account's
+  // own copy comes back from the server at the next sign-in.
+  clearingAccountData(() => dispatch(clearUserData()));
 
   // A's reminders are already scheduled with the OS. Redux forgetting them does
   // not unschedule them — without this, B keeps getting A's notifications.

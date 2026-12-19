@@ -111,8 +111,8 @@ android {
         applicationId = "com.WahegurooNetwork.SundarGutka"
         minSdkVersion = rootProject.ext.minSdkVersion
         targetSdkVersion = rootProject.ext.targetSdkVersion
-        versionCode = 191
-        versionName = "7.0.1"
+        versionCode = 192
+        versionName = "7.0.2"
         ndk {
             abiFilters.addAll(reactNativeArchitectures())
         }
@@ -242,6 +242,9 @@ dependencies {
     implementation 'com.google.firebase:firebase-crashlytics:2.9.9'
     implementation project(':react-native-screens')
     implementation project(':react-native-safe-area-context')
+    // Google Play in-app updates (InAppUpdateModule). Supported from Android 5.0,
+    // below this app's minSdk 24.
+    implementation 'com.google.android.play:app-update:2.1.0'
 
     // JVM unit tests for plain-Kotlin helpers (src/test); nothing ships in the app.
     testImplementation 'junit:junit:4.13.2'

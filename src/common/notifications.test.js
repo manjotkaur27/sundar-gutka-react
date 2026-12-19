@@ -187,6 +187,19 @@ describe("the scheduled trigger", () => {
     expect(notification.android.smallIcon).toBe("ic_notification");
     expect(notification.android.color).toBe(navy[800]);
   });
+
+  // notifee registers one Android alarm per notification id, so reminders that
+  // share an id overwrite each other and only the last one written fires.
+  it("schedules each reminder under its own stable id", async () => {
+    await updateReminders(
+      true,
+      "default",
+      listOf(reminder({ key: 2, id: 2 }), reminder({ key: 23, id: 23, time: "10:00 PM" }))
+    );
+
+    const ids = notifee.createTriggerNotification.mock.calls.map(([n]) => n.id);
+    expect(ids).toEqual(["reminder-2", "reminder-23"]);
+  });
 });
 
 describe("iOS sound names", () => {

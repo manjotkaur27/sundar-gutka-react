@@ -13,6 +13,7 @@ import {
   ROUTE_STORE,
   ROUTE_UPDATE,
   ROUTE_URL,
+  repeatTapFilter,
   routeForNotification,
 } from "./pushRouting";
 
@@ -27,26 +28,51 @@ export const navigate = (name, params) => {
 // A notification tapped while the app is fully closed is reported before the
 // navigator exists: the app has to load its saved state before the first
 // screen mounts. `navigate` drops a call made then, so a reminder opened the
-// app on its default screen instead of its bani. Where a notification sends
-// the user is therefore held until the navigator is ready, and taken then.
-// Only the latest is kept — the one the user tapped last is the one they want.
-let pendingNotificationRoute = null;
+// app on its default screen instead of its bani. What a notification does is
+// therefore held until the navigator is ready, and done then. Only the latest
+// is kept — the one the user tapped last is the one they want.
+//
+// That includes opening a link. On Android the tap that launches the app is
+// reported while there is no Activity yet, and the in-app browser cannot open
+// without one: it failed, fell back to the system browser, and the same tap
+// reported again a moment later opened the in-app browser on top of it.
+let pendingNotificationAction = null;
 
-const navigateWhenReady = (name, params) => {
+const whenReady = (action) => {
   if (navigationRef.isReady()) {
-    navigationRef.navigate(name, params);
+    action();
   } else {
-    pendingNotificationRoute = { name, params };
+    pendingNotificationAction = action;
   }
 };
 
-/** Takes a notification's held destination. Called once the navigator is ready. */
+// Takes navigate's own arguments (name, params, options) and passes them on as
+// they came, so a held destination is taken exactly as it would have been.
+const navigateWhenReady = (...args) => whenReady(() => navigationRef.navigate(...args));
+
+/** Does a notification's held action. Called once the navigator is ready. */
 export const flushPendingNotificationRoute = () => {
-  if (!pendingNotificationRoute || !navigationRef.isReady()) return;
-  const { name, params } = pendingNotificationRoute;
-  pendingNotificationRoute = null;
-  navigationRef.navigate(name, params);
+  if (!pendingNotificationAction || !navigationRef.isReady()) return;
+  const action = pendingNotificationAction;
+  pendingNotificationAction = null;
+  action();
 };
+
+// One tap that launches the app is reported twice (see repeatTapFilter).
+const isRepeatTap = repeatTapFilter();
+
+// Opens a screen that exists only as a tab (Seva, Dashboard).
+//
+// The tabs live inside the root stack's "MainTabs" screen, and React
+// Navigation 7 does not search a nested navigator for a bare screen name. A
+// bare navigate("Seva") therefore worked only while the tabs were showing; with
+// the Reader or any other stack screen on top, no navigator had that route and
+// the tap did nothing. Naming the parent reaches the tab from anywhere.
+//
+// `pop` makes the stack go back to the existing MainTabs, closing whatever is
+// above it, as Back would. Without it the stack pushes a SECOND MainTabs on
+// top: a whole extra tab navigator, with the old screens still underneath.
+const openTab = (screen) => navigateWhenReady("MainTabs", { screen }, { pop: true });
 
 // Opens the bani a reminder or a campaign points at.
 const openBani = async ({ id, title }) => {
@@ -64,9 +90,10 @@ const openBani = async ({ id, title }) => {
   });
 };
 
-// This app's own store page — the destination of an "update available" push.
-// The store app first, the web listing in the in-app browser if there is none.
-const openOwnStoreListing = async () => {
+// This app's own store page — the destination of an "update available" push,
+// and of the iOS in-app update prompt (services/appUpdate). The store app
+// first, the web listing in the in-app browser if there is none.
+export const openOwnStoreListing = async () => {
   const urls = storeUrlsFor({
     androidPkg: constant.APP_ANDROID_PACKAGE,
     iosAppId: constant.APP_IOS_APP_ID,
@@ -84,8 +111,13 @@ const openOwnStoreListing = async () => {
  * shape both the reminder scheduler and a push campaign arrive in) and acts
  * on its data payload — see pushRouting for the routes. A payload this build
  * cannot place opens the app where it was, and says so in the breadcrumbs.
+ * A second report of a tap already acted on is dropped.
  */
 export const navigateTo = async (incoming) => {
+  if (isRepeatTap(incoming?.notification?.id)) {
+    logMessage("navigateTo: the same tap reported again");
+    return;
+  }
   const target = routeForNotification(incoming?.notification?.data);
   if (!target) {
     logMessage("navigateTo: notification carried no route this build knows");
@@ -96,22 +128,22 @@ export const navigateTo = async (incoming) => {
       await openBani(target);
       return;
     case ROUTE_SEVA:
-      navigateWhenReady(constant.SEVA);
+      openTab(constant.SEVA);
       return;
     case ROUTE_UPDATE:
       navigateWhenReady(constant.DATABASE_UPDATE);
       return;
     case ROUTE_DASHBOARD:
-      navigateWhenReady(constant.DASHBOARD);
+      openTab(constant.DASHBOARD);
       return;
     case ROUTE_SETTINGS:
       navigateWhenReady(constant.SETTINGS);
       return;
     case ROUTE_URL:
-      await openInAppBrowser(target.url);
+      whenReady(() => openInAppBrowser(target.url).catch(logError));
       return;
     case ROUTE_STORE:
-      await openOwnStoreListing();
+      whenReady(() => openOwnStoreListing().catch(logError));
       return;
     default:
       logError(new Error(`navigateTo: unhandled route ${target.route}`));
