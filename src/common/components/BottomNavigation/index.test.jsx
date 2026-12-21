@@ -236,6 +236,30 @@ describe("BottomNavigation", () => {
     expect(mockNavigation.navigate).toHaveBeenCalledWith("Settings");
   });
 
+  test.each(["Home", "Read", "Settings"])(
+    "pressing %s in the Reader with audio playing leaves the audio playing",
+    async (key) => {
+      setMockState({ isAudio: true });
+      mockNavigation = createNavigation({ currentRoute: "Reader" });
+      mockUseNavigation.mockReturnValue(mockNavigation);
+
+      const { getByLabelText } = render(<BottomNavigation activeKey="Read" context="reader" />);
+
+      fireEvent.press(getByLabelText(`bottomnav-${key}`));
+
+      await waitFor(() => {
+        expect(
+          mockNavigation.popToTop.mock.calls.length +
+            mockNavigation.navigate.mock.calls.length +
+            mockDispatch.mock.calls.length
+        ).toBeGreaterThan(0);
+      });
+      expect(mockPauseTrack).not.toHaveBeenCalled();
+      expect(mockStopTrack).not.toHaveBeenCalled();
+      expect(mockResetPlayer).not.toHaveBeenCalled();
+    }
+  );
+
   test("pressing Music while already open restarts audio into preview mode", async () => {
     setMockState({ isAudio: true });
     mockNavigation = createNavigation({ currentRoute: "Reader" });

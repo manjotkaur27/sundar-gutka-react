@@ -9,7 +9,8 @@ import { selectTracksForBani } from "../../services/audioApi";
 // network: the persisted audio catalogue says which recordings each bani has at
 // the chosen length (the same `selectTracksForBani` the single-bani player and
 // the bani list's audio mark use), `defaultAudio` says which reciter the user
-// chose for that bani, and `audioManifest` says which files are on the phone.
+// chose for that bani, and `audioManifest` and `downloadRegistry` say which
+// files are on the phone.
 //
 // Pure functions, so the rules (which recording, where playback stops) can be
 // tested without a player or a device.
@@ -18,21 +19,31 @@ import { selectTracksForBani } from "../../services/audioApi";
  * Every recording of one bani at the current length, each with `localPath` set
  * when its file is downloaded. A download only counts when it is the same file
  * the catalogue names: the length variants of Chaupai, Rehras and Sohila share
- * a track id, so the id alone would play the wrong length.
+ * a track id, so the id alone would play the wrong length. The registry of
+ * finished downloads is keyed by that file, so it never mixes them up; the
+ * bani's manifest records the downloads made in its own player.
  */
-export const tracksForBani = ({ catalog, audioManifest, baniId, baniLength }) => {
+export const tracksForBani = ({
+  catalog,
+  audioManifest,
+  downloadRegistry = null,
+  baniId,
+  baniLength,
+}) => {
   const downloaded = audioManifest?.[baniId] ?? [];
   return mapManifestItems(selectTracksForBani(catalog?.[baniId]?.groups, baniId, baniLength)).map(
     (track) => {
+      const key = getLocalTrackPath(track.audioUrl);
       const file = downloaded.find(
         (d) =>
           String(d.id) === String(track.id) &&
-          (!d.remoteUrl || getLocalTrackPath(d.remoteUrl) === getLocalTrackPath(track.audioUrl))
+          (!d.remoteUrl || getLocalTrackPath(d.remoteUrl) === key)
       );
-      return file
+      const localFile = file?.audioUrl ?? (downloadRegistry?.[key] ? key : null);
+      return localFile
         ? {
             ...track,
-            localPath: `${AUDIO_DIRECTORY_PATH}/${file.audioUrl}`,
+            localPath: `${AUDIO_DIRECTORY_PATH}/${localFile}`,
             isLocallyDownloaded: true,
           }
         : { ...track, localPath: null };
@@ -54,9 +65,16 @@ export const chooseTrack = (tracks, preferredArtistId) => {
  * One entry per bani, in the pothi's order: `{ baniId, tracks, track }`, where
  * `track` is null for a bani with no recording at this length.
  */
-export const buildPothiPlaylist = ({ baniIds, catalog, audioManifest, defaultAudio, baniLength }) =>
+export const buildPothiPlaylist = ({
+  baniIds,
+  catalog,
+  audioManifest,
+  downloadRegistry = null,
+  defaultAudio,
+  baniLength,
+}) =>
   (baniIds ?? []).map((baniId) => {
-    const tracks = tracksForBani({ catalog, audioManifest, baniId, baniLength });
+    const tracks = tracksForBani({ catalog, audioManifest, downloadRegistry, baniId, baniLength });
     return {
       baniId,
       tracks,
@@ -79,6 +97,32 @@ export const audioRunFrom = (entries, startIndex = 0) => {
     i += 1;
   }
   return run;
+};
+
+/** The id a bani's recording has in the player's queue. */
+export const queueIdFor = (entry) => `${entry.baniId}:${entry.track.id}`;
+
+/**
+ * Where to take up a pothi's audio from what was saved when it was left
+ * (`{ trackId: queue id, position }`): that bani, that far in, in the run it
+ * belongs to. A bani whose Sevadar has changed since starts from its top — a
+ * second into one Sevadar is not the same line in another. Null when the bani
+ * is no longer in the pothi or has no recording now.
+ */
+export const resumePointFor = (entries, saved) => {
+  if (!saved?.trackId || !entries?.length) return null;
+  const savedId = String(saved.trackId);
+  let atEntry = entries.findIndex((entry) => entry.track && queueIdFor(entry) === savedId);
+  let position = Math.max(0, Number(saved.position) || 0);
+  if (atEntry < 0) {
+    const baniId = savedId.split(":")[0];
+    atEntry = entries.findIndex((entry) => entry.track && String(entry.baniId) === baniId);
+    position = 0;
+  }
+  if (atEntry < 0) return null;
+  let fromEntry = atEntry;
+  while (fromEntry > 0 && entries[fromEntry - 1].track) fromEntry -= 1;
+  return { fromEntry, atEntry, position };
 };
 
 /** The bani without audio that a run stops at, or null when it ends the pothi. */

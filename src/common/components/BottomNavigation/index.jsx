@@ -16,7 +16,6 @@ import {
   DashboardIcon,
   SevaIcon,
 } from "@common/icons";
-import { pauseTrack } from "@common/TrackPlayerUtils";
 import { CustomText, actions, constant, STRINGS, SafeArea } from "@common";
 import { getSevaConfig, subscribeSevaDot } from "../../../services/sevaConfig";
 import createStyles from "./style";
@@ -157,14 +156,15 @@ const BottomNavigation = ({
     },
   ];
 
-  // Reader-specific navigation items (strictly matches all logic & dispatches)
+  // Reader-specific navigation items. None of them stops the audio: it plays on
+  // until the player is closed or the app is. Read and All Banis only put the
+  // player away.
   const readerNavigationItems = [
     {
       key: "Home",
       icon: ListIcon,
       handlePress: async () => {
         if (isAudio) {
-          await pauseTrack();
           dispatch(actions.toggleAudio(false));
         }
         navigation.popToTop();
@@ -176,7 +176,6 @@ const BottomNavigation = ({
       icon: ReadIcon,
       handlePress: async () => {
         if (isAudio) {
-          await pauseTrack();
           dispatch(actions.toggleAudio(false));
         }
 
@@ -222,9 +221,6 @@ const BottomNavigation = ({
       key: "Settings",
       icon: SettingsIcon,
       handlePress: async () => {
-        if (isAudio) {
-          await pauseTrack();
-        }
         navigation.navigate(constant.SETTINGS, { fromReader: true });
       },
       text: STRINGS.SETTINGS,

@@ -104,6 +104,57 @@ describe("closing on iOS", () => {
   });
 });
 
+// A screen opened while a sheet is still on its way out can come up blank, so
+// `onClosed` reports the sheet gone on both platforms: on iOS with the
+// window's dismissal, on Android once the slide down has finished.
+describe("onClosed", () => {
+  const originalOS = Platform.OS;
+  afterEach(() => {
+    Platform.OS = originalOS;
+  });
+
+  const closable = (visible, onClosed) => (
+    <Sheet visible={visible} onClose={() => {}} onClosed={onClosed} title="Pothi">
+      <Text>Body</Text>
+    </Sheet>
+  );
+  const openThenClose = (onClosed) => {
+    render(closable(true, onClosed));
+    act(() => screen.UNSAFE_getByType(Modal).props.onShow());
+    act(() => jest.runAllTimers());
+    screen.rerender(closable(false, onClosed));
+  };
+
+  it("fires on Android only once the slide down has finished", () => {
+    Platform.OS = "android";
+    const onClosed = jest.fn();
+    openThenClose(onClosed);
+    expect(onClosed).not.toHaveBeenCalled();
+    act(() => jest.runAllTimers());
+    expect(screen.UNSAFE_queryByType(Modal)).toBeNull();
+    expect(onClosed).toHaveBeenCalledTimes(1);
+  });
+
+  it("fires on iOS only once the window reports itself gone", () => {
+    Platform.OS = "ios";
+    const onClosed = jest.fn();
+    openThenClose(onClosed);
+    act(() => jest.runAllTimers());
+    expect(onClosed).not.toHaveBeenCalled();
+    act(() => screen.UNSAFE_getByType(Modal).props.onDismiss());
+    expect(onClosed).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not fire while the sheet is open", () => {
+    Platform.OS = "android";
+    const onClosed = jest.fn();
+    render(closable(true, onClosed));
+    act(() => screen.UNSAFE_getByType(Modal).props.onShow());
+    act(() => jest.runAllTimers());
+    expect(onClosed).not.toHaveBeenCalled();
+  });
+});
+
 // A sheet removed from the tree the moment it closes never gets to slide down:
 // its window simply disappears. That is what left Font Size, Bani Font,
 // Language and five other Settings choosers fading while Transliteration slid.

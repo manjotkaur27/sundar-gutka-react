@@ -10,13 +10,24 @@ const script = (readerTheme) => {
 let autoScrollTimeout;
 let autoScrollRAF = null;
 let autoScrollSpeed = 0;
-// Auto-scroll rate. The 1-100 slider maps linearly onto this px/s range rather
-// than scaling straight from the slider value: the slowest setting still has to
-// move at a readable pace, and the fastest has to keep up with a fast reader.
-const AUTO_SCROLL_MIN_SPEED = 1;
-const AUTO_SCROLL_MAX_SPEED = 100;
-const AUTO_SCROLL_MIN_PX_PER_SECOND = 12;
-const AUTO_SCROLL_MAX_PX_PER_SECOND = 200;
+// Auto-scroll rate: slider step (1-100) to px/s, straight between these
+// points. One straight line from 12 to 200 px/s left the low presets crawling
+// (20 was 48 px/s) and the top two hard to tell apart (90 and 100 were 181 and
+// 200, a tenth apart). This lifts the low end and spaces the presets
+// (20, 40, 70, 90, 100) so each is clearly faster than the one before.
+const AUTO_SCROLL_RATE_POINTS = [[1, 20], [20, 70], [40, 100], [70, 140], [90, 175], [100, 240]];
+const autoScrollPxPerSecond = (speed) => {
+  const points = AUTO_SCROLL_RATE_POINTS;
+  const step = Math.min(Math.max(speed, points[0][0]), points[points.length - 1][0]);
+  for (let i = 1; i < points.length; i += 1) {
+    if (step <= points[i][0]) {
+      const [fromStep, fromRate] = points[i - 1];
+      const [toStep, toRate] = points[i];
+      return fromRate + ((step - fromStep) / (toStep - fromStep)) * (toRate - fromRate);
+    }
+  }
+  return points[points.length - 1][1];
+};
 let isScrolling;
 let isManuallyScrolling = false;
 let lastHighlightedElement = null;
@@ -94,6 +105,27 @@ const setEnlarged = (element, sequenceNumber, isParagraphMode) => {
   return target;
 };
 
+// The sung line's highlight comes and goes at once. .text-item fades its
+// background (the tuk press and bookmark tints), but the highlight's width is
+// not animatable and snaps, so a fade left the colour on the full-width line
+// for a moment at every change of line. Reading offsetWidth applies the styles
+// with the fade off, before it is turned back on.
+const withoutFade = (elements, apply) => {
+  const lines = elements.filter(Boolean);
+  lines.forEach((el) => { el.style.transition = 'none'; });
+  apply();
+  void document.body.offsetWidth;
+  lines.forEach((el) => { el.style.transition = ''; });
+};
+
+// Puts back the styles a line had before it was highlighted.
+const restoreLine = (el) => {
+  el.style.backgroundColor = el.dataset.origBg || '';
+  el.style.width = el.dataset.origWidth || '';
+  el.style.margin = el.dataset.origMargin || '';
+  el.style.borderRadius = '';
+};
+
 const clearAllHighlights = () => {
   if (highlightTimeout != null) {
     clearTimeout(highlightTimeout);
@@ -104,10 +136,8 @@ const clearAllHighlights = () => {
   clearEnlarged();
   lastEnlargedTarget = null;
   if (lastHighlightedElement) {
-    lastHighlightedElement.style.backgroundColor = lastHighlightedElement.dataset.origBg || '';
-    lastHighlightedElement.style.width = lastHighlightedElement.dataset.origWidth || '';
-    lastHighlightedElement.style.margin = lastHighlightedElement.dataset.origMargin || '';
-    lastHighlightedElement.style.borderRadius = '';
+    const line = lastHighlightedElement;
+    withoutFade([line], () => restoreLine(line));
     lastHighlightedElement = null;
   }
 };
@@ -379,15 +409,7 @@ const setAutoScroll=()=> {
 
     if (!isManuallyScrolling) {
       // Compute from live autoScrollSpeed so speed changes take effect immediately.
-      const slider = Math.min(
-        Math.max(autoScrollSpeed, AUTO_SCROLL_MIN_SPEED),
-        AUTO_SCROLL_MAX_SPEED
-      );
-      const sliderFraction =
-        (slider - AUTO_SCROLL_MIN_SPEED) / (AUTO_SCROLL_MAX_SPEED - AUTO_SCROLL_MIN_SPEED);
-      const pxPerSecond =
-        AUTO_SCROLL_MIN_PX_PER_SECOND +
-        sliderFraction * (AUTO_SCROLL_MAX_PX_PER_SECOND - AUTO_SCROLL_MIN_PX_PER_SECOND);
+      const pxPerSecond = autoScrollPxPerSecond(autoScrollSpeed);
       const deltaMs = currentTime - lastFrameTime;
       // Cap delta to prevent huge jumps after tab switch
       const deltaSec = Math.min(deltaMs / 1000, 0.05);
@@ -687,9 +709,10 @@ ${listener}.addEventListener(
       }
         // Manually scroll to the bookmarked element because location.hash is unreliable inside WebView HTML.
         // "instant" lands at once, for a jump made while the page is being resized, which cancels a smooth scroll.
+        // A tapped bookmark is centred, clear of the header and bottom bar; a bani's title goes to the top.
       scrollTarget.scrollIntoView({
         behavior: message.behavior === "instant" ? "auto" : "smooth",
-        block: "start",
+        block: message.block === "center" ? "center" : "start",
         inline: "nearest"
       });
       const sequenceStringNormal=element.getAttribute("data-sequence");
@@ -854,14 +877,9 @@ ${listener}.addEventListener(
           highlightTimeout = null;
         }
         
-        // Remove highlight from previous element if different (its enlarged
-        // line is cleared by the sweep inside setEnlarged below)
-        if (lastHighlightedElement && !isSameElement) {
-          lastHighlightedElement.style.backgroundColor = lastHighlightedElement.dataset.origBg || '';
-          lastHighlightedElement.style.width = lastHighlightedElement.dataset.origWidth || '';
-          lastHighlightedElement.style.margin = lastHighlightedElement.dataset.origMargin || '';
-          lastHighlightedElement.style.transition = '';
-        }
+        // The previous element, when it is a different one (its enlarged line
+        // is cleared by the sweep inside setEnlarged below).
+        const previous = isSameElement ? null : lastHighlightedElement;
 
         // Only snapshot original styles the first time this element is highlighted.
         // Re-highlighting the same element (e.g. multiple sequences in one paragraph)
@@ -872,23 +890,24 @@ ${listener}.addEventListener(
           element.dataset.origWidth = element.style.width;
           element.dataset.origMargin = element.style.margin;
         }
-        const originalBackgroundColor = element.dataset.origBg || '';
-        const originalWidth = element.dataset.origWidth || '';
-        const originalMargin = element.dataset.origMargin || '';
 
-        // Apply highlight
-        element.style.backgroundColor = "${readerTheme.highlight.color}";
-        element.style.borderRadius = "15px";
-        element.style.width = "fit-content";
+        withoutFade([previous, element], () => {
+          if (previous) restoreLine(previous);
 
-        // Preserve alignment when using fit-content. The alignment class lives on
-        // the inner gurmukhi div, not on the outer .text-item (element).
-        if (gurmukhiDiv.classList.contains("center")) {
-          element.style.margin = "0 auto";
-        } else if (gurmukhiDiv.classList.contains("right")) {
-          element.style.marginLeft = "auto";
-          element.style.marginRight = "0";
-        }
+          // Apply highlight
+          element.style.backgroundColor = "${readerTheme.highlight.color}";
+          element.style.borderRadius = "15px";
+          element.style.width = "fit-content";
+
+          // Preserve alignment when using fit-content. The alignment class lives on
+          // the inner gurmukhi div, not on the outer .text-item (element).
+          if (gurmukhiDiv.classList.contains("center")) {
+            element.style.margin = "0 auto";
+          } else if (gurmukhiDiv.classList.contains("right")) {
+            element.style.marginLeft = "auto";
+            element.style.marginRight = "0";
+          }
+        });
 
         // Enlarge ONLY the sung line — BEFORE scrolling, so the centering math
         // sees the final (highlighted + enlarged) layout.
@@ -918,9 +937,7 @@ ${listener}.addEventListener(
         highlightTimeout = setTimeout(()=> {
           clearEnlarged();
           lastEnlargedTarget = null;
-          element.style.backgroundColor = originalBackgroundColor;
-          element.style.width = originalWidth;
-          element.style.margin = originalMargin;
+          withoutFade([element], () => restoreLine(element));
           highlightTimeout = null;
         }, timeOut);
       }

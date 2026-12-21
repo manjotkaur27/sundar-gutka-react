@@ -19,7 +19,6 @@ import {
   SettingsIcon,
   SkipTenIcon,
 } from "@common/icons";
-import { baniName } from "@common/reminders/title";
 import { CustomText, STRINGS } from "@common";
 import ActionComponents from "../../../ReaderScreen/components/AudioPlayer/components/ActionComponent";
 import AudioSettingsModal from "../../../ReaderScreen/components/AudioPlayer/components/AudioSettingsModal";
@@ -76,6 +75,8 @@ const pillSlotBase = { flexDirection: "row", flexShrink: 1, minWidth: 0 };
 const PothiPlayer = ({
   entries,
   banis,
+  downloads,
+  title = "",
   player,
   stoppedAt = null,
   onRequestAudio,
@@ -336,12 +337,8 @@ const PothiPlayer = ({
             </View>
             <View style={styles.trackMeta}>
               {!stoppedBani && track && (
-                <DownloadButton
-                  track={track}
-                  baniTitle={titleFor(focusBani)}
-                  baniNameUni={baniName(focusBani)}
-                  baniId={String(focus.baniId)}
-                />
+                // Downloads the whole pothi's audio, not only this bani's.
+                <DownloadButton items={downloads} title={title} />
               )}
               {!stoppedBani && (
                 <CustomText style={[styles.timestamp, styles.timestampWithColor]}>
@@ -443,6 +440,10 @@ PothiPlayer.propTypes = {
     })
   ).isRequired,
   banis: PropTypes.arrayOf(PropTypes.shape({ id: PropTypes.number })).isRequired,
+  /** The pothi's recordings for its download button (usePothiDownloads). */
+  downloads: PropTypes.arrayOf(PropTypes.shape({ trackKey: PropTypes.string })).isRequired,
+  /** The pothi's name, for the download dialogs. */
+  title: PropTypes.string,
   player: PropTypes.shape({
     currentEntryIndex: PropTypes.number,
     isActive: PropTypes.bool,

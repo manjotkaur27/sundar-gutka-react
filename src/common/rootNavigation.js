@@ -1,9 +1,11 @@
 import { Linking } from "react-native";
+import TrackPlayer from "react-native-track-player";
 import { createNavigationContainerRef } from "@react-navigation/native";
 import { getBaniByID } from "@database";
 import constant from "./constant";
 import { logError, logMessage } from "./firebase/crashlytics";
 import { openInAppBrowser } from "./inAppBrowser";
+import { nowPlayingFor } from "./nowPlaying";
 import { storeUrlsFor } from "./openAppLink";
 import {
   ROUTE_DASHBOARD,
@@ -87,6 +89,52 @@ const openBani = async ({ id, title }) => {
   navigateWhenReady(constant.READER, {
     key: `Reader-${id}`,
     params: { id, title, ...(titleUni && { titleUni }) },
+  });
+};
+
+// The URL react-native-track-player gives the app's launch intent when its
+// notification is tapped (Android only: iOS reports no URL for it).
+export const NOW_PLAYING_TAP_URL = "trackplayer://notification.click";
+
+/**
+ * Opens the screen of the audio in the player — the bani, or the pothi played
+ * whole — with its player showing. `resumeAudio` changes on every tap, so a
+ * Reader already open with these params still sees it. Does nothing when the
+ * player's track belongs to nothing this run of the app opened.
+ */
+export const openNowPlaying = async () => {
+  let track = null;
+  try {
+    track = await TrackPlayer.getActiveTrack();
+  } catch (_) {
+    track = null;
+  }
+  const owner = nowPlayingFor(track);
+  if (!owner) {
+    logMessage("openNowPlaying: the player's track belongs to no open screen");
+    return;
+  }
+  const resumeAudio = Date.now();
+  const { screen } = owner;
+  if (screen.kind === "pothi") {
+    navigateWhenReady(constant.READER, {
+      // The key FolderScreen opens a pothi under, so an open pothi is brought
+      // back rather than opened twice.
+      key: `Reader-pothi-${screen.pothi.id}`,
+      params: { pothi: screen.pothi, resumeAudio },
+    });
+    return;
+  }
+  navigateWhenReady(constant.READER, {
+    key: `Reader-${screen.id}`,
+    params: {
+      id: screen.id,
+      title: screen.title,
+      ...(screen.titleUni && { titleUni: screen.titleUni }),
+      // A bani read from a folder keeps its Previous / Next.
+      ...(screen.pothiBanis && { pothiBanis: screen.pothiBanis }),
+      resumeAudio,
+    },
   });
 };
 

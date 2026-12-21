@@ -59,12 +59,14 @@ const scrollToSequence = (sequence, isParagraphMode = false, timeout = 5000) =>
 const enlargedNodes = () => document.querySelectorAll(".sync-enlarged");
 
 let scrolledTo;
+let scrollOptions;
 
 beforeAll(() => {
   window.ReactNativeWebView = { postMessage: jest.fn() };
   // jsdom implements neither scrollIntoView nor layout; record the targets.
-  Element.prototype.scrollIntoView = function scrollIntoViewStub() {
+  Element.prototype.scrollIntoView = function scrollIntoViewStub(options) {
     scrolledTo.push(this);
+    scrollOptions.push(options);
   };
   // The script attaches its listeners once; per-test state is cleared through
   // its own resetHighlight path in beforeEach below.
@@ -77,6 +79,7 @@ beforeAll(() => {
 beforeEach(() => {
   jest.useFakeTimers();
   scrolledTo = [];
+  scrollOptions = [];
   send({ resetHighlight: true });
   document.body.innerHTML = LINE_MODE_HTML;
 });
@@ -156,6 +159,59 @@ describe("sync-scroll enlargement (line mode)", () => {
   });
 });
 
+describe("sync-scroll highlight", () => {
+  // jsdom runs no transitions, so each background write is recorded with the
+  // transition the line had at that moment.
+  const recordBackgrounds = (line) => {
+    const writes = [];
+    Object.defineProperty(line.style, "backgroundColor", {
+      configurable: true,
+      get() {
+        return this.getPropertyValue("background-color");
+      },
+      set(value) {
+        writes.push({ value, transition: this.transition });
+        this.setProperty("background-color", value);
+      },
+    });
+    return writes;
+  };
+  const line = (id) => document.getElementById(id);
+
+  it("switches between lines without the background fade", () => {
+    const first = recordBackgrounds(line("101"));
+    const second = recordBackgrounds(line("102"));
+    scrollToSequence(1);
+    scrollToSequence(2);
+
+    expect(first.map((w) => w.value)).toEqual([theme.highlight.color, ""]);
+    expect(second.map((w) => w.value)).toEqual([theme.highlight.color]);
+    [...first, ...second].forEach((w) => expect(w.transition).toBe("none"));
+    // The line it left is back to its own width, and fades again for a tuk press.
+    expect(line("101").style.width).toBe("");
+    expect(line("101").style.transition).toBe("");
+    expect(line("102").style.transition).toBe("");
+  });
+
+  it("clears without the fade, at the line's end and on a reset", () => {
+    const writes = recordBackgrounds(line("101"));
+    scrollToSequence(1, false, 700);
+    jest.advanceTimersByTime(800);
+    scrollToSequence(1);
+    send({ resetHighlight: true });
+
+    expect(writes.map((w) => w.value)).toEqual([
+      theme.highlight.color,
+      "",
+      theme.highlight.color,
+      "",
+    ]);
+    writes.forEach((w) => expect(w.transition).toBe("none"));
+    expect(line("101").style.width).toBe("");
+    expect(line("101").style.transition).toBe("");
+  });
+});
+
 describe("sync-scroll enlargement (paragraph mode)", () => {
   beforeEach(() => {
     document.body.innerHTML = PARAGRAPH_MODE_HTML;
@@ -194,15 +250,25 @@ describe("sync-scroll enlargement (paragraph mode)", () => {
   });
 });
 
-// Auto-scroll rate. The slider runs 1-100 and maps linearly onto a px/s range:
-// step 1 scrolls at 12 px/s, step 100 at 200 px/s. This pins both ends and the
-// straight line between them, so a "make it faster" change is deliberate rather
-// than a side effect.
+// Auto-scroll rate. The slider runs 1-100 and maps onto px/s through fixed
+// points, straight between them. This pins the points, so a "make it faster"
+// change is deliberate rather than a side effect.
 describe("auto-scroll rate", () => {
-  const MIN_PX_PER_SECOND = 12;
-  const MAX_PX_PER_SECOND = 200;
-  const expectedRate = (speed) =>
-    MIN_PX_PER_SECOND + ((speed - 1) / 99) * (MAX_PX_PER_SECOND - MIN_PX_PER_SECOND);
+  const RATE_POINTS = [
+    [1, 20],
+    [20, 70],
+    [40, 100],
+    [70, 140],
+    [90, 175],
+    [100, 240],
+  ];
+  const expectedRate = (speed) => {
+    const i = RATE_POINTS.findIndex(([step]) => speed <= step);
+    if (i <= 0) return RATE_POINTS[0][1];
+    const [fromStep, fromRate] = RATE_POINTS[i - 1];
+    const [toStep, toRate] = RATE_POINTS[i];
+    return fromRate + ((speed - fromStep) / (toStep - fromStep)) * (toRate - fromRate);
+  };
 
   // Stop the loop and give it a frame to notice, so each measurement starts
   // from a dead loop whatever the previous one left behind.
@@ -232,7 +298,7 @@ describe("auto-scroll rate", () => {
     return scrolled / elapsedSec;
   };
 
-  it.each([1, 50, 100])("scrolls slider step %i at its mapped px/s", (speed) => {
+  it.each([1, 20, 50, 90, 100])("scrolls slider step %i at its mapped px/s", (speed) => {
     // Within 3%: the loop holds back any sub-pixel remainder each frame.
     expect(Math.abs(measure(speed) / expectedRate(speed) - 1)).toBeLessThan(0.03);
   });
@@ -246,11 +312,9 @@ describe("auto-scroll rate", () => {
     });
   });
 
-  it("is linear between the two ends", () => {
-    const quarter = measure(40);
-    const half = measure(60);
-    const threeQuarters = measure(80);
-    expect(Math.abs(half - quarter - (threeQuarters - half))).toBeLessThan(2);
+  it("makes each speed preset clearly faster than the one before", () => {
+    const rates = [20, 40, 70, 90, 100].map(measure);
+    rates.slice(1).forEach((rate, i) => expect(rate / rates[i]).toBeGreaterThan(1.2));
   });
 });
 
@@ -634,6 +698,17 @@ describe("Tuk long-press", () => {
       send({ bookmark: 202 });
       expect(scrolledTo).toEqual([verse(202)]);
       expect(window.ReactNativeWebView.postMessage).toHaveBeenCalledWith("sequenceString-1");
+    });
+
+    it("centres a tapped bookmark, clear of the header and bottom bar", () => {
+      send({ bookmark: 202, block: "center" });
+      expect(scrolledTo).toEqual([verse(202)]);
+      expect(scrollOptions[0].block).toBe("center");
+    });
+
+    it("takes any other jump to the top", () => {
+      send({ bookmark: 202 });
+      expect(scrollOptions[0].block).toBe("start");
     });
 
     it("ignores a bookmark that is on neither a line nor a verse", () => {

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Animated, Platform, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import Reanimated from "react-native-reanimated";
@@ -28,6 +28,7 @@ const SheetContent = ({
   visible,
   onClose,
   onDismiss = undefined,
+  onClosed = undefined,
   title = undefined,
   children = null,
   closeAccessibilityLabel = undefined,
@@ -77,7 +78,17 @@ const SheetContent = ({
   const handleDismiss = () => {
     setPresented(false);
     if (onDismiss) onDismiss();
+    if (onClosed) onClosed();
   };
+  // Android has no `onDismiss`, so there the sheet is gone once the closing
+  // slide has finished and the Modal is dropped from the tree. Declared before
+  // the early return below, as every hook here must be.
+  const wasMountedRef = useRef(motion.mounted);
+  useEffect(() => {
+    const wasMounted = wasMountedRef.current;
+    wasMountedRef.current = motion.mounted;
+    if (Platform.OS !== "ios" && wasMounted && !motion.mounted && onClosed) onClosed();
+  }, [motion.mounted, onClosed]);
   // A Modal's window ignores the Activity's `adjustResize` on Android, so the
   // sheet has to get itself out of the keyboard's way. See the hook.
   const keyboardHeight = useKeyboardHeight();
@@ -401,6 +412,14 @@ const sheetPropTypes = {
    * nothing at all.
    */
   onDismiss: PropTypes.func,
+  /**
+   * Fires once the sheet has left the screen, on BOTH platforms: on iOS when
+   * its window reports itself gone (as `onDismiss`), on Android once the
+   * closing slide has finished and the Modal is removed. Opening another
+   * screen from here never draws it under a sheet that is still on its way
+   * out.
+   */
+  onClosed: PropTypes.func,
   title: PropTypes.string,
   children: PropTypes.node,
   /** Localised label for the dismiss affordance. */

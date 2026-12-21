@@ -14,7 +14,6 @@ const KHALIS_API_BASE = "https://users.khalis.net";
 export default {
   DB: "gutka_v01",
   ENGLISH: "ENGLISH",
-  ENGLISH_TITLE_CASE: "English",
   HINDI: "HINDI",
   SHAHMUKHI: "SHAHMUKHI",
   IPA: "IPA",
