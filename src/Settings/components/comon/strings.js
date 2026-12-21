@@ -29,8 +29,8 @@ export const getBaniLengths = (strings) => [
 
 export const getLanguages = (strings) => [
   // "DEFAULT" falls back to the first locale in STRINGS, en-US, so the label says which it is.
+  // It is the only English entry; a saved "en-US" is not listed, so HomeScreen resets it to "DEFAULT".
   { key: "DEFAULT", title: `${strings.default} (${strings.english})` },
-  { key: "en-US", title: constant.ENGLISH_TITLE_CASE },
   { key: "es", title: constant.ESPANOL },
   { key: "fr", title: constant.FRANCAIS },
   { key: "it", title: constant.ITALIANO },

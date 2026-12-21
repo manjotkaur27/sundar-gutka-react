@@ -355,6 +355,10 @@ const STRINGS = new LocalizedStrings({
       "Remove the saved audio by {title} from this device? You can download it again anytime.",
     REMOVE_DOWNLOAD_CONFIRM: "Remove",
     REMOVE_DOWNLOAD_MANAGE: "Manage",
+    POTHI_CANCEL_DOWNLOAD_BODY:
+      "Stop downloading the audio for {title}? What has already downloaded stays on this device.",
+    POTHI_REMOVE_DOWNLOAD_BODY:
+      "Remove the saved audio of every bani in {title} from this device? You can download it again anytime.",
     DOWNLOAD_PAUSED: "Paused",
     NOT_ENOUGH_STORAGE_TITLE: "Not enough storage",
     NOT_ENOUGH_STORAGE_BODY: "Free up some space on your device and try again.",
@@ -1054,6 +1058,10 @@ const STRINGS = new LocalizedStrings({
       "{title} द्वारा प्रस्तुत सहेजा गया ऑडियो इस डिवाइस से हटाएँ? आप इसे कभी भी दोबारा डाउनलोड कर सकते हैं।",
     REMOVE_DOWNLOAD_CONFIRM: "हटाएँ",
     REMOVE_DOWNLOAD_MANAGE: "प्रबंधित करें",
+    POTHI_CANCEL_DOWNLOAD_BODY:
+      "{title} के ऑडियो का डाउनलोड रोकें? जो डाउनलोड हो चुका है वह इस डिवाइस पर रहेगा।",
+    POTHI_REMOVE_DOWNLOAD_BODY:
+      "{title} की हर बाणी का सहेजा गया ऑडियो इस डिवाइस से हटाएँ? आप इसे कभी भी दोबारा डाउनलोड कर सकते हैं।",
     DOWNLOAD_PAUSED: "रुका हुआ",
     NOT_ENOUGH_STORAGE_TITLE: "पर्याप्त स्टोरेज नहीं",
     NOT_ENOUGH_STORAGE_BODY: "अपने डिवाइस में कुछ जगह खाली करके फिर कोशिश करें।",
@@ -1759,6 +1767,10 @@ const STRINGS = new LocalizedStrings({
       "{title} ਦੁਆਰਾ ਪੇਸ਼ ਕੀਤੀ ਸੰਭਾਲੀ ਆਡੀਓ ਇਸ ਡੀਵਾਈਸ ਤੋਂ ਹਟਾਉਣੀ ਹੈ? ਤੁਸੀਂ ਇਸਨੂੰ ਕਦੇ ਵੀ ਮੁੜ ਡਾਊਨਲੋਡ ਕਰ ਸਕਦੇ ਹੋ।",
     REMOVE_DOWNLOAD_CONFIRM: "ਹਟਾਓ",
     REMOVE_DOWNLOAD_MANAGE: "ਪ੍ਰਬੰਧ ਕਰੋ",
+    POTHI_CANCEL_DOWNLOAD_BODY:
+      "{title} ਦੀ ਆਡੀਓ ਦਾ ਡਾਊਨਲੋਡ ਰੋਕਣਾ ਹੈ? ਜੋ ਡਾਊਨਲੋਡ ਹੋ ਚੁੱਕੀ ਹੈ ਉਹ ਇਸ ਡੀਵਾਈਸ 'ਤੇ ਰਹੇਗੀ।",
+    POTHI_REMOVE_DOWNLOAD_BODY:
+      "{title} ਦੀ ਹਰ ਬਾਣੀ ਦੀ ਸੰਭਾਲੀ ਆਡੀਓ ਇਸ ਡੀਵਾਈਸ ਤੋਂ ਹਟਾਉਣੀ ਹੈ? ਤੁਸੀਂ ਇਸਨੂੰ ਕਦੇ ਵੀ ਮੁੜ ਡਾਊਨਲੋਡ ਕਰ ਸਕਦੇ ਹੋ।",
     DOWNLOAD_PAUSED: "ਰੁਕਿਆ ਹੋਇਆ",
     NOT_ENOUGH_STORAGE_TITLE: "ਲੋੜੀਂਦੀ ਸਟੋਰੇਜ ਨਹੀਂ",
     NOT_ENOUGH_STORAGE_BODY: "ਆਪਣੇ ਡੀਵਾਈਸ ਵਿੱਚ ਕੁਝ ਥਾਂ ਖਾਲੀ ਕਰਕੇ ਮੁੜ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
@@ -2475,6 +2487,10 @@ const STRINGS = new LocalizedStrings({
       "Supprimer l'audio enregistré par {title} de cet appareil ? Vous pourrez le télécharger à nouveau à tout moment.",
     REMOVE_DOWNLOAD_CONFIRM: "Supprimer",
     REMOVE_DOWNLOAD_MANAGE: "Gérer",
+    POTHI_CANCEL_DOWNLOAD_BODY:
+      "Arrêter le téléchargement de l'audio de {title} ? Ce qui est déjà téléchargé reste sur cet appareil.",
+    POTHI_REMOVE_DOWNLOAD_BODY:
+      "Supprimer de cet appareil l'audio enregistré de chaque bani de {title} ? Vous pourrez le télécharger à nouveau à tout moment.",
     DOWNLOAD_PAUSED: "En pause",
     NOT_ENOUGH_STORAGE_TITLE: "Stockage insuffisant",
     NOT_ENOUGH_STORAGE_BODY: "Libérez de l'espace sur votre appareil et réessayez.",
@@ -3190,6 +3206,10 @@ const STRINGS = new LocalizedStrings({
       "Rimuovere l'audio salvato di {title} da questo dispositivo? Potrai scaricarlo di nuovo in qualsiasi momento.",
     REMOVE_DOWNLOAD_CONFIRM: "Rimuovi",
     REMOVE_DOWNLOAD_MANAGE: "Gestisci",
+    POTHI_CANCEL_DOWNLOAD_BODY:
+      "Interrompere il download dell'audio di {title}? Ciò che è già stato scaricato resta su questo dispositivo.",
+    POTHI_REMOVE_DOWNLOAD_BODY:
+      "Rimuovere da questo dispositivo l'audio salvato di ogni bani di {title}? Potrai scaricarlo di nuovo in qualsiasi momento.",
     DOWNLOAD_PAUSED: "In pausa",
     NOT_ENOUGH_STORAGE_TITLE: "Spazio insufficiente",
     NOT_ENOUGH_STORAGE_BODY: "Libera spazio sul dispositivo e riprova.",
@@ -3903,6 +3923,10 @@ const STRINGS = new LocalizedStrings({
       "¿Eliminar el audio guardado de {title} de este dispositivo? Podrás descargarlo de nuevo cuando quieras.",
     REMOVE_DOWNLOAD_CONFIRM: "Eliminar",
     REMOVE_DOWNLOAD_MANAGE: "Administrar",
+    POTHI_CANCEL_DOWNLOAD_BODY:
+      "¿Detener la descarga del audio de {title}? Lo que ya se descargó se queda en este dispositivo.",
+    POTHI_REMOVE_DOWNLOAD_BODY:
+      "¿Eliminar de este dispositivo el audio guardado de cada bani de {title}? Podrás descargarlo de nuevo cuando quieras.",
     DOWNLOAD_PAUSED: "En pausa",
     NOT_ENOUGH_STORAGE_TITLE: "Almacenamiento insuficiente",
     NOT_ENOUGH_STORAGE_BODY: "Libera espacio en tu dispositivo e inténtalo de nuevo.",

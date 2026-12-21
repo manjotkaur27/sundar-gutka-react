@@ -33,10 +33,12 @@ describe("Reader useBookmarks", () => {
     webViewRef = { current: { postMessage: jest.fn() } };
   });
 
-  it("posts the bookmark to the WebView and clears the pending position", () => {
+  it("posts the bookmark to the WebView, centred, and clears the pending position", () => {
     render(<TestComponent webViewRef={webViewRef} shabad={shabad} bookmarkPosition={4567} />);
 
-    expect(webViewRef.current.postMessage).toHaveBeenCalledWith(JSON.stringify({ bookmark: 4567 }));
+    expect(webViewRef.current.postMessage).toHaveBeenCalledWith(
+      JSON.stringify({ bookmark: 4567, block: "center" })
+    );
     expect(getMockDispatch()).toHaveBeenCalledWith({
       type: "SET_BOOKMARK_POSITION",
       value: -1,

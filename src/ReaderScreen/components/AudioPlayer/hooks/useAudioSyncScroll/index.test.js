@@ -241,4 +241,100 @@ describe("useAudioSyncScroll", () => {
 
     unmount();
   });
+
+  describe("a seek into another bani of a pothi", () => {
+    const SeekComponent = ({ lyricsUrl, bani, seek, webViewRef }) => {
+      // Paused, so only the seek scrolls the page.
+      useAudioSyncScroll({ position: 0 }, false, webViewRef, lyricsUrl, seek, bani);
+      return null;
+    };
+    const scrollsOf = (webViewRef) =>
+      webViewRef.current.postMessage.mock.calls
+        .map(([m]) => JSON.parse(m))
+        .filter((m) => m.action === "scrollToSequence");
+
+    it("waits for that bani's lines, then lands on the right one", async () => {
+      // Bani 4's lines, then bani 6's, whose line 2 starts at 20 s.
+      const resolvers = {};
+      fetchLRCData.mockImplementation(
+        (url) =>
+          new Promise((resolve) => {
+            resolvers[url] = resolve;
+          })
+      );
+      const webViewRef = createWebViewRef();
+      const { rerender, unmount } = render(
+        <SeekComponent lyricsUrl="lrc-4" bani={4} seek={null} webViewRef={webViewRef} />
+      );
+      resolvers["lrc-4"]([{ start: 0, end: 100, sequence: 9 }]);
+      await waitFor(() => expect(fetchLRCData).toHaveBeenCalledWith("lrc-4"));
+
+      // The seek and the change of bani arrive together, while bani 4's lines
+      // are still held.
+      const seek = { ts: 1, position: 25, bani: 6 };
+      rerender(<SeekComponent lyricsUrl="lrc-6" bani={6} seek={seek} webViewRef={webViewRef} />);
+      expect(scrollsOf(webViewRef)).toEqual([]);
+
+      resolvers["lrc-6"]([
+        { start: 0, end: 20, sequence: 1 },
+        { start: 20, end: 40, sequence: 2 },
+      ]);
+      await waitFor(() => expect(scrollsOf(webViewRef)).toHaveLength(1));
+      expect(scrollsOf(webViewRef)[0]).toMatchObject({ sequence: 2, bani: 6 });
+      unmount();
+    });
+
+    it("leaves a seek meant for another bani than the one on screen", async () => {
+      fetchLRCData.mockResolvedValue([{ start: 0, end: 100, sequence: 3 }]);
+      const webViewRef = createWebViewRef();
+      const { unmount } = render(
+        <SeekComponent
+          lyricsUrl="lrc-4"
+          bani={4}
+          seek={{ ts: 1, position: 10, bani: 6 }}
+          webViewRef={webViewRef}
+        />
+      );
+      await waitFor(() => expect(fetchLRCData).toHaveBeenCalled());
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20);
+      });
+      expect(scrollsOf(webViewRef)).toEqual([]);
+      unmount();
+    });
+  });
+
+  it("stays on a seek's line through the pause the seek causes", async () => {
+    fetchLRCData.mockResolvedValueOnce([
+      { start: 0, end: 5, sequence: 1 },
+      { start: 5, end: 10, sequence: 2 },
+      { start: 10, end: 15, sequence: 3 },
+    ]);
+    const webViewRef = createWebViewRef();
+    const Player = ({ position, isPlaying, seek }) => {
+      useAudioSyncScroll({ position }, isPlaying, webViewRef, "lrc", seek);
+      return null;
+    };
+    const sequences = () =>
+      webViewRef.current.postMessage.mock.calls
+        .map(([m]) => JSON.parse(m))
+        .filter((m) => m.action === "scrollToSequence")
+        .map((m) => m.sequence);
+
+    const { rerender, unmount } = render(<Player position={2} isPlaying seek={null} />);
+    await waitFor(() => expect(sequences()).toEqual([1]));
+
+    // +10 s: the page jumps to line 3, and the player stops while it seeks.
+    const seek = { ts: 1, position: 12 };
+    rerender(<Player position={2} isPlaying seek={seek} />);
+    expect(sequences()).toEqual([1, 3]);
+    rerender(<Player position={2} isPlaying={false} seek={seek} />);
+
+    // Playing again, the first tick still carries the old position.
+    rerender(<Player position={2} isPlaying seek={seek} />);
+    rerender(<Player position={12} isPlaying seek={seek} />);
+    expect(sequences().slice(2)).not.toContain(1);
+    expect(sequences()[sequences().length - 1]).toBe(3);
+    unmount();
+  });
 });

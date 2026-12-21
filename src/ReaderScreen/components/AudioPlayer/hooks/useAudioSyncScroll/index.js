@@ -31,6 +31,11 @@ const useAudioSyncScroll = (
   const isScrollingRef = useRef(false);
   const scrollTimeoutRef = useRef(null);
   const [baniLRC, setBaniLRC] = useState(null);
+  // The lyrics `baniLRC` holds, by URL. Cleared in the same pass that the URL
+  // changes, while `baniLRC` itself still holds the old bani's lines until its
+  // reset renders — a seek into another bani of a pothi arrives in that pass,
+  // and the old lines would place it on the wrong line.
+  const loadedLyricsUrlRef = useRef(null);
 
   // Load LRC data when audioUrl changes
   useEffect(() => {
@@ -53,6 +58,7 @@ const useAudioSyncScroll = (
     // the last line of the previous track to be highlighted at the start of
     // the new one.
     setBaniLRC(null);
+    loadedLyricsUrlRef.current = null;
     lastSequenceRef.current = null;
 
     if (!lyricsUrl || !isAudioSyncScroll) {
@@ -61,6 +67,7 @@ const useAudioSyncScroll = (
 
     fetchLRCData(lyricsUrl).then((data) => {
       if (isMounted) {
+        loadedLyricsUrlRef.current = lyricsUrl;
         setBaniLRC(data);
       }
     });
@@ -195,6 +202,8 @@ const useAudioSyncScroll = (
     if (!isAudioSyncScroll || !isPlaying || progress?.position == null || !baniLRC) {
       return;
     }
+    // The lines held are a bani before's: the next bani of a pothi has begun.
+    if (loadedLyricsUrlRef.current !== lyricsUrl) return;
 
     // After a manual seek, ignore transient old-position progress ticks until
     // playback timeline catches up to the requested seek target.
@@ -247,7 +256,7 @@ const useAudioSyncScroll = (
         lastSequenceRef.current = currentSequence;
       }
     }
-  }, [progress?.position, isPlaying, isAudioSyncScroll, webViewRef, baniLRC]);
+  }, [progress?.position, isPlaying, isAudioSyncScroll, webViewRef, baniLRC, lyricsUrl]);
 
   // Seek-triggered sync: force an immediate jump to the target sequence so
   // rapid slider seeks don't get dropped by in-flight smooth-scroll throttling.
@@ -255,6 +264,10 @@ const useAudioSyncScroll = (
     if (!isAudioSyncScroll || !baniLRC || !seekSyncRequest) {
       return;
     }
+    // A seek into another bani of a pothi waits, unhandled, for that bani's
+    // lines: it is taken once they have loaded.
+    if (loadedLyricsUrlRef.current !== lyricsUrl) return;
+    if (seekSyncRequest.bani != null && seekSyncRequest.bani !== bani) return;
 
     const seekToken = seekSyncRequest.ts;
     if (!seekToken || seekToken === lastHandledSeekTokenRef.current) {
@@ -283,19 +296,26 @@ const useAudioSyncScroll = (
     if (didScroll) {
       lastSequenceRef.current = targetSequence;
     }
-  }, [seekSyncRequest, isAudioSyncScroll, baniLRC]);
+  }, [seekSyncRequest, isAudioSyncScroll, baniLRC, lyricsUrl, bani]);
 
   // Sync scroll state cleanup when audio stops or sync is disabled.
   useEffect(() => {
     if (!isAudioSyncScroll || !isPlaying || !baniLRC) {
       lastSequenceRef.current = null;
       isScrollingRef.current = false;
-      seekGuardRef.current = {
-        active: false,
-        targetPosition: null,
-        targetSequence: null,
-        expiresAt: 0,
-      };
+      // A seek stops playback for a moment (buffering, or the swap to a saved
+      // copy), so a pause keeps the seek guard. Dropping it let the first
+      // progress tick after play resumed, still at the old position, scroll
+      // back to the line the seek had left.
+      const isPaused = isAudioSyncScroll && baniLRC && !isPlaying;
+      if (!isPaused) {
+        seekGuardRef.current = {
+          active: false,
+          targetPosition: null,
+          targetSequence: null,
+          expiresAt: 0,
+        };
+      }
       if (scrollTimeoutRef.current) {
         clearTimeout(scrollTimeoutRef.current);
         scrollTimeoutRef.current = null;

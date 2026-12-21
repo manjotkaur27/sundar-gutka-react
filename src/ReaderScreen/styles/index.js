@@ -161,6 +161,13 @@ const createStyles = (theme) => ({
     // height is what it needs.
     zIndex: 1,
   },
+  // The bani a pothi is in, under the pothi's name: the body size, below the
+  // heading's, and no lineHeight for the same reason as the title's.
+  headerSubtitleStyle: {
+    fontSize: theme.type.body.fontSize,
+    textAlign: "center",
+    zIndex: 1,
+  },
   footerTitleStyle: {
     color: theme.c.onPrimary,
     fontFamily: theme.typography.fonts.gurbaniPrimary,

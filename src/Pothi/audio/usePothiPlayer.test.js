@@ -17,6 +17,7 @@ jest.mock("react-native-track-player", () => ({
     seekTo: jest.fn(() => Promise.resolve()),
     setRate: jest.fn(() => Promise.resolve()),
     skip: jest.fn(() => Promise.resolve()),
+    remove: jest.fn(() => Promise.resolve()),
     getQueue: jest.fn(() => Promise.resolve([])),
     getActiveTrackIndex: jest.fn(() => Promise.resolve(undefined)),
     addEventListener: jest.fn((event, handler) => {
@@ -66,15 +67,28 @@ const ENTRIES = [
   { baniId: 10, track: track("d", 300) },
 ];
 
-const render = (entries = ENTRIES) =>
-  renderHook(() =>
-    usePothiPlayer({
-      entries,
-      titleFor: (baniId) => `Bani ${baniId}`,
-      albumTitle: "My pothi",
-      enabled: true,
-    })
-  ).result;
+const renderPlayer = (entries = ENTRIES, resumePoint = null) =>
+  renderHook(
+    (props) =>
+      usePothiPlayer({
+        entries: props.entries,
+        titleFor: (baniId) => `Bani ${baniId}`,
+        albumTitle: "My pothi",
+        enabled: true,
+        resumePoint: props.resumePoint,
+      }),
+    { initialProps: { entries, resumePoint } }
+  );
+const render = (entries = ENTRIES) => renderPlayer(entries).result;
+
+// A promise the test settles, to hold a player call in flight.
+const deferred = () => {
+  let resolve;
+  const promise = new Promise((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -340,5 +354,154 @@ describe("taking up the queue on return", () => {
     await act(async () => {
       expect(await result.current.adoptQueue()).toBe(false);
     });
+  });
+});
+
+describe("seeking while playing", () => {
+  it("plays again once a seek lands, as Android pauses after one", async () => {
+    const result = render();
+    await act(async () => {
+      await result.current.startAt(0);
+    });
+    TrackPlayer.play.mockClear();
+    await act(async () => {
+      await result.current.seekBy(10);
+    });
+    expect(TrackPlayer.seekTo).toHaveBeenLastCalledWith(10);
+    expect(TrackPlayer.play).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves paused audio paused", async () => {
+    const result = render();
+    await act(async () => {
+      await result.current.startAt(0, { autoplay: false });
+    });
+    await act(async () => {
+      await result.current.seekTo(100);
+    });
+    expect(TrackPlayer.seekTo).toHaveBeenLastCalledWith(100);
+    expect(TrackPlayer.play).not.toHaveBeenCalled();
+  });
+
+  it("shows the seek's point at once, and adds taps in a row up from it", async () => {
+    const result = render();
+    await act(async () => {
+      await result.current.startAt(0);
+    });
+    const held = deferred();
+    TrackPlayer.seekTo.mockImplementationOnce(() => held.promise);
+    let first;
+    let second;
+    let third;
+    act(() => {
+      first = result.current.seekBy(10);
+    });
+    expect(result.current.position).toBe(10);
+    act(() => {
+      second = result.current.seekBy(10);
+    });
+    act(() => {
+      third = result.current.seekBy(10);
+    });
+    expect(result.current.position).toBe(30);
+    await act(async () => {
+      held.resolve();
+      await Promise.all([first, second, third]);
+    });
+    // The first seek, then only the last one asked for while it was out.
+    expect(TrackPlayer.seekTo.mock.calls.map(([at]) => at)).toEqual([10, 30]);
+  });
+
+  it("tells sync scroll which bani a seek lands in and how far into it", async () => {
+    const result = render();
+    await act(async () => {
+      await result.current.startAt(0);
+    });
+    await act(async () => {
+      await result.current.seekTo(1500);
+    });
+    expect(result.current.seekSync).toMatchObject({ position: 300, bani: 4 });
+    const { ts } = result.current.seekSync;
+    await act(async () => {
+      await result.current.seekTo(1500);
+    });
+    expect(result.current.seekSync.ts).not.toBe(ts);
+  });
+});
+
+describe("a Sevadar changed while a run plays", () => {
+  const withTrack = (index, next) =>
+    ENTRIES.map((entry, i) => (i === index ? { ...entry, track: next } : entry));
+
+  it("swaps another bani's recording in place, keeping every bani and the one playing", async () => {
+    const { result, rerender } = renderPlayer();
+    await act(async () => {
+      await result.current.startAt(0);
+    });
+    act(() => mockListeners["active-track-changed"]({ index: 1 }));
+    TrackPlayer.reset.mockClear();
+    TrackPlayer.add.mockClear();
+    await act(async () => {
+      rerender({ entries: withTrack(2, track("c2", 210)), resumePoint: null });
+    });
+    await waitFor(() => expect(TrackPlayer.remove).toHaveBeenCalledWith(3));
+    expect(TrackPlayer.add).toHaveBeenCalledWith(expect.objectContaining({ id: "6:c2" }), 2);
+    expect(TrackPlayer.reset).not.toHaveBeenCalled();
+    expect(result.current.run).toEqual([0, 1, 2]);
+    expect(result.current.currentEntryIndex).toBe(1);
+  });
+
+  it("queues the whole run again for the bani playing, from its top, still playing", async () => {
+    mockProgress = { position: 40, duration: 600 };
+    const { result, rerender } = renderPlayer();
+    await act(async () => {
+      await result.current.startAt(0);
+    });
+    act(() => mockListeners["active-track-changed"]({ index: 1 }));
+    TrackPlayer.add.mockClear();
+    TrackPlayer.play.mockClear();
+    await act(async () => {
+      rerender({ entries: withTrack(1, track("b2", 620)), resumePoint: null });
+    });
+    await waitFor(() => expect(TrackPlayer.skip).toHaveBeenCalledWith(1, 0));
+    // The first bani is still in the run: nothing before the one playing is cut.
+    expect(TrackPlayer.add.mock.calls[0][0].map((t) => t.id)).toEqual(["2:a", "4:b2", "6:c"]);
+    expect(TrackPlayer.play).toHaveBeenCalled();
+    expect(result.current.run).toEqual([0, 1, 2]);
+    expect(result.current.currentEntryIndex).toBe(1);
+  });
+
+  it("keeps a paused run paused through the change", async () => {
+    const { result, rerender } = renderPlayer();
+    await act(async () => {
+      await result.current.startAt(0, { autoplay: false });
+    });
+    await act(async () => {
+      rerender({ entries: withTrack(0, track("a2", 1100)), resumePoint: null });
+    });
+    await waitFor(() => expect(TrackPlayer.add).toHaveBeenCalledTimes(2));
+    expect(TrackPlayer.play).not.toHaveBeenCalled();
+  });
+});
+
+describe("taking up where the audio was left", () => {
+  it("plays from the saved bani and point when nothing is queued", async () => {
+    const { result } = renderPlayer(ENTRIES, { fromEntry: 0, atEntry: 2, position: 75 });
+    await act(async () => {
+      await result.current.play();
+    });
+    expect(TrackPlayer.add.mock.calls[0][0].map((t) => t.id)).toEqual(["2:a", "4:b", "6:c"]);
+    expect(TrackPlayer.skip).toHaveBeenCalledWith(2, 75);
+    expect(result.current.currentEntryIndex).toBe(2);
+  });
+
+  it("starts the pothi over when the saved bani is not in its run", async () => {
+    const { result } = renderPlayer(ENTRIES, { fromEntry: 4, atEntry: 1, position: 75 });
+    await act(async () => {
+      await result.current.play();
+    });
+    expect(TrackPlayer.add.mock.calls[0][0].map((t) => t.id)).toEqual(["10:d"]);
+    expect(TrackPlayer.skip).not.toHaveBeenCalled();
+    expect(TrackPlayer.seekTo).not.toHaveBeenCalled();
   });
 });

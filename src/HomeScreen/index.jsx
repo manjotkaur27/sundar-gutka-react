@@ -31,7 +31,6 @@ import { SegmentedTabs } from "../common/components/ui";
 import CreatePothiSheet from "../Pothi/components/CreatePothiSheet";
 import usePothiActions from "../Pothi/hooks/usePothiActions";
 import PothiList from "../Pothi/PothiList";
-import { getLanguages } from "../Settings/components/comon/strings";
 import BaniHeader from "./components/BaniHeader";
 import { useBaniLength, useBaniList, useDatabaseUpdateCheck } from "./hooks";
 import createStyles from "./styles";
@@ -46,7 +45,7 @@ const HomeScreen = React.memo(({ navigation }) => {
   const styles = useThemedStyles(createStyles);
   const { navigate } = navigation;
   const { baniListData } = useBaniList();
-  const language = useSelector((state) => state.language);
+
   const baniOrder = useSelector((state) => state.baniOrder);
   const fontFace = useSelector((state) => state.fontFace);
   const isStatistics = useSelector((state) => state.isStatistics);
@@ -79,15 +78,6 @@ const HomeScreen = React.memo(({ navigation }) => {
     return () => task.cancel();
   }, [isStatistics]);
 
-  useEffect(() => {
-    const validLanguages = getLanguages(STRINGS);
-    const validLanguageKeys = validLanguages.map((lang) => lang.key);
-    const isLanguageValid = language && validLanguageKeys.includes(language);
-
-    if (!language || !isLanguageValid) {
-      dispatch(actions.setLanguage("DEFAULT"));
-    }
-  }, [language]);
 
   // The app UI (Home/Bookmarks lists, Reader header/title) is fixed to Baloo
   // Paaji — there is no longer a Font Face setting. The only font control left

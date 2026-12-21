@@ -17,6 +17,8 @@ import { Spinner } from "@common/components/ui";
 import WebViewUnavailable from "@common/components/WebViewUnavailable";
 import { foldableTopSpace, useFoldableInsetTop } from "@common/deviceForm";
 import useReadingSession from "@common/hooks/useReadingSession";
+import { setNowPlaying } from "@common/nowPlaying";
+import { flushPersistedState } from "@common/store";
 import { useNavBarSurface } from "@common/systemBars";
 import { useWebViewAvailable } from "@common/webViewAvailability";
 import {
@@ -115,8 +117,9 @@ const Reader = ({ navigation, route }) => {
       ? theme.layout.header.topClearance
       : foldableTopSpace(foldableInsetTop, theme.layout.header.topClearance);
   const headerOverlayHeight = headerTopClearance + theme.layout.header.minHeight;
+  // Read through a ref by the position restores; set below, once a pothi's
+  // header has reported its height.
   const headerOverlayHeightRef = useRef(headerOverlayHeight);
-  headerOverlayHeightRef.current = headerOverlayHeight;
   // The reading theme styles the Bani surface. `theme` above stays the app
   // appearance and still drives everything outside this screen.
   //
@@ -164,6 +167,7 @@ const Reader = ({ navigation, route }) => {
     pothiBanis = null,
     pothi = null,
     autoplay = false,
+    resumeAudio = null,
   } = route.params.params || {};
   // Read Pothi: every bani of a pothi on one page. `pothi` is
   // `{ id, title, banis }`, each bani `{ id, title, titleUni }`. Null when one
@@ -187,6 +191,12 @@ const Reader = ({ navigation, route }) => {
     if (!readingPothi) return { id, title, titleUni };
     return pothiBaniKey === null ? null : pothiBaniByKey.get(pothiBaniKey) ?? null;
   }, [readingPothi, pothiBaniKey, pothiBaniByKey, id, title, titleUni]);
+  // The bani of a pothi the reader is in, by name, for the header. None until
+  // the page has said which.
+  const pothiBaniTitle = useMemo(() => {
+    const bani = readingPothi && pothiBaniKey !== null ? pothiBaniByKey.get(pothiBaniKey) : null;
+    return bani ? bani.titleUni || convertToUnicode(bani.title || "") : null;
+  }, [readingPothi, pothiBaniKey, pothiBaniByKey]);
   // Where the reading position is kept: under the bani, or for a pothi read
   // whole, under the pothi — one place on one long page.
   const positionKey = readingPothi ? `pothi-${readingPothi.id}` : id;
@@ -273,6 +283,26 @@ const Reader = ({ navigation, route }) => {
   const currentSequenceRef = useRef(initialSaved.sequence);
 
   const dispatch = useDispatch();
+  // Opened from the audio player's notification (rootNavigation's
+  // openNowPlaying): the player comes up, on the audio it already has. A pothi
+  // does this in PothiReaderAudio. Changes on every tap.
+  useEffect(() => {
+    if (resumeAudio && !readingPothi) dispatch(actions.toggleAudio(true));
+  }, [resumeAudio, readingPothi, dispatch]);
+  // A tap on the audio player's notification brings this bani back while its
+  // audio is in the player — the track is named as AudioPlayer names it below.
+  // Its place is kept under the bani only for the Sevadar chosen for it: a
+  // preview of another plays under the same name.
+  const notificationTitle = titleUni || titleText;
+  useEffect(() => {
+    if (readingPothi || !isAudioActive || !notificationTitle) return;
+    setNowPlaying(`bani-${id}`, {
+      matches: (track) => !track.album && track.title === notificationTitle,
+      screen: { kind: "bani", id, title, titleUni, pothiBanis },
+      progressKeyFor: (track) =>
+        String(store.getState().defaultAudio?.[id]?.id) === String(track.id) ? id : null,
+    });
+  }, [readingPothi, isAudioActive, notificationTitle, id, title, titleUni, pothiBanis, store]);
   // Both are called, as hooks must be; each fetches nothing when it is not the
   // one reading.
   const singleBani = useFetchShabad(readingPothi ? null : id);
@@ -286,10 +316,25 @@ const Reader = ({ navigation, route }) => {
     foldableInsetTop,
     headerTopClearance: theme.layout.header.topClearance,
   });
+  // A pothi read whole names the bani the reader is in under its own name, so
+  // its header is taller than the fixed margins above allow for — more so when
+  // a long name wraps, or at a large text size. The header reports its height;
+  // whatever of it the margins do not clear is added to the page's margin, so
+  // the first line is not under the header. Nothing changes for a bani read on
+  // its own.
+  const [headerHeight, setHeaderHeight] = useState(0);
+  const pothiHeaderExtra = readingPothi
+    ? Math.max(0, Math.ceil(headerHeight - (webViewTop + pageTopMargin)))
+    : 0;
+  const shownPageTopMargin = pageTopMargin + pothiHeaderExtra;
+  headerOverlayHeightRef.current = Math.max(
+    headerOverlayHeight,
+    readingPothi ? Math.ceil(headerHeight) : 0
+  );
   // The margin the HTML is built with, read through a ref so that a change to
   // it alone does not rebuild the page — see the setTopMargin effect below.
-  const pageTopMarginRef = useRef(pageTopMargin);
-  pageTopMarginRef.current = pageTopMargin;
+  const pageTopMarginRef = useRef(shownPageTopMargin);
+  pageTopMarginRef.current = shownPageTopMargin;
 
   // Bottom-nav overlay footprint (nav height + the 5px progress track on top,
   // plus the bottom safe-area inset). The audio player is lifted by exactly
@@ -497,6 +542,11 @@ const Reader = ({ navigation, route }) => {
   // it. So the page is mounted only once the probe has said yes, and the notice
   // takes its place when the answer is no.
   const { available: webViewAvailable, recheck: recheckWebView } = useWebViewAvailable();
+  // The audio player is laid out BELOW the page and lifted over it, so until
+  // the page (or the notice in its place) is there to fill the screen, the
+  // player sits at the top of it — a flash before it drops into place when the
+  // Reader opens with the player up. It waits for the page instead.
+  const pageReady = shabad.length > 0 && webViewAvailable !== null;
 
   const reachedEndRef = useRef(false);
   const saveDebounceRef = useRef(null);
@@ -573,15 +623,16 @@ const Reader = ({ navigation, route }) => {
   }, [navChromeHeight, pothiNavReserve, webViewLoadTick]);
 
   // A foldable's page margin follows its top inset, which changes when it is
-  // folded or unfolded. Sent by message rather than rebuilt into the HTML: a
-  // rebuild reloads the page, and the reload lost the reader's line. Every other
-  // phone's margin never changes, so nothing is ever sent there.
+  // folded or unfolded, and a pothi's follows its header (above). Sent by
+  // message rather than rebuilt into the HTML: a rebuild reloads the page, and
+  // the reload lost the reader's line. A bani read on its own on a phone that
+  // does not fold never changes margin, so nothing is ever sent there.
   useEffect(() => {
-    if (foldableInsetTop === null || !webViewRef.current) return;
+    if ((foldableInsetTop === null && !readingPothi) || !webViewRef.current) return;
     webViewRef.current.postMessage(
-      JSON.stringify({ action: "setTopMargin", value: pageTopMargin })
+      JSON.stringify({ action: "setTopMargin", value: shownPageTopMargin })
     );
-  }, [foldableInsetTop, pageTopMargin, webViewLoadTick]);
+  }, [foldableInsetTop, readingPothi, shownPageTopMargin, webViewLoadTick]);
 
   // The header title, resolved the SAME way the bani list resolves its rows.
   //
@@ -657,7 +708,7 @@ const Reader = ({ navigation, route }) => {
       if (webViewRef.current && currentElementIdRef.current && !isBookmarkJump) {
         const scrollMessage = {
           action: "scrollToPosition",
-          topInset: headerOverlayHeight,
+          topInset: headerOverlayHeightRef.current,
           elementId: currentElementIdRef.current,
           sequence: currentSequenceRef.current,
         };
@@ -833,6 +884,7 @@ const Reader = ({ navigation, route }) => {
       } else if (state === "background" || state === "inactive") {
         // App went to background or inactive (iOS app-switcher/force-quit) - save scroll position
         saveScrollPosition();
+        flushPersistedState();
       }
     });
 
@@ -1214,6 +1266,8 @@ const Reader = ({ navigation, route }) => {
       <StatusBarComponent backgroundColor={readerBgColor} />
       <Header
         title={titleText}
+        subtitle={pothiBaniTitle}
+        onHeightChange={readingPothi ? setHeaderHeight : null}
         handleBackPress={handleBackPress}
         // Bookmarks and filing act on one bani — its sections and saved Tuks,
         // or filing it into a pothi. A pothi read whole asks which of its banis
@@ -1334,14 +1388,16 @@ const Reader = ({ navigation, route }) => {
         <PothiReaderAudio
           pothi={readingPothi}
           autoplay={autoplay}
+          resumeAudio={resumeAudio}
           webViewRef={webViewRef}
           navigation={navigation}
           pageLoadTick={webViewLoadTick}
+          pageReady={pageReady}
           liftStyle={audioLift}
           onActivity={scheduleBarsIdleHide}
         />
       )}
-      {isAudioActive && !readingPothi && (
+      {isAudioActive && !readingPothi && pageReady && (
         <Animated.View
           style={audioLift}
           // Touching the audio controls counts as activity — restart the idle
@@ -1352,7 +1408,7 @@ const Reader = ({ navigation, route }) => {
           <AudioPlayer
             baniID={id}
             title={titleText}
-            notificationTitle={titleUni || titleText}
+            notificationTitle={notificationTitle}
             webViewRef={webViewRef}
             isNavBarVisible={isHeader}
             // How far this whole wrapper DROPS when the bars hide: the lift

@@ -6,6 +6,8 @@ import {
   locateOnTimeline,
   missingAfterRun,
   pothiAudioSeconds,
+  queueIdFor,
+  resumePointFor,
   roundedMinutes,
   runTimeline,
   tracksForBani,
@@ -68,6 +70,20 @@ describe("tracksForBani", () => {
     expect(second.localPath).toBeNull();
   });
 
+  it("points at a file downloaded from a pothi, which only the download registry records", () => {
+    const [first, second] = tracksForBani({
+      catalog,
+      audioManifest: {},
+      // Another length's file of the second recording: not this one.
+      downloadRegistry: { "a/japji.m4a": {}, "b/japji-short.m4a": {} },
+      baniId: 2,
+      baniLength: "LONG",
+    });
+    expect(first.localPath).toBe("/audio/a/japji.m4a");
+    expect(first.isLocallyDownloaded).toBe(true);
+    expect(second.localPath).toBeNull();
+  });
+
   it("is empty for a bani the catalogue does not hold", () => {
     expect(tracksForBani({ catalog, audioManifest: {}, baniId: 9, baniLength: "LONG" })).toEqual(
       []
@@ -110,6 +126,18 @@ describe("buildPothiPlaylist", () => {
       [9, null],
       [2, "t2b"],
     ]);
+  });
+
+  it("plays a downloaded recording from the phone", () => {
+    const [entry] = buildPothiPlaylist({
+      baniIds: [4],
+      catalog,
+      audioManifest: {},
+      downloadRegistry: { "a/jaap.m4a": {} },
+      defaultAudio: {},
+      baniLength: "LONG",
+    });
+    expect(entry.track.localPath).toBe("/audio/a/jaap.m4a");
   });
 
   it("is empty with no banis", () => {
@@ -212,5 +240,54 @@ describe("locateOnTimeline", () => {
 
   it("is null for an empty run", () => {
     expect(locateOnTimeline({ parts: [], total: 0 }, 10)).toBeNull();
+  });
+});
+
+describe("resumePointFor", () => {
+  const entry = (baniId, id) => ({ baniId, track: id ? { id } : null });
+  // Two runs: banis 2, 4, 6, then a bani without audio, then 10 and 11.
+  const pothi = [
+    entry(2, "a"),
+    entry(4, "b"),
+    entry(6, "c"),
+    entry(9, null),
+    entry(10, "d"),
+    entry(11, "e"),
+  ];
+
+  it("names a recording by bani and track, as the queue does", () => {
+    expect(queueIdFor(pothi[1])).toBe("4:b");
+  });
+
+  it("takes up the saved bani at its point, in the run it belongs to", () => {
+    expect(resumePointFor(pothi, { trackId: "6:c", position: 42 })).toEqual({
+      fromEntry: 0,
+      atEntry: 2,
+      position: 42,
+    });
+    expect(resumePointFor(pothi, { trackId: "11:e", position: 5 })).toEqual({
+      fromEntry: 4,
+      atEntry: 5,
+      position: 5,
+    });
+  });
+
+  it("starts a bani whose Sevadar has changed from its top", () => {
+    expect(resumePointFor(pothi, { trackId: "4:old", position: 42 })).toEqual({
+      fromEntry: 0,
+      atEntry: 1,
+      position: 0,
+    });
+  });
+
+  it("has nothing for a bani gone from the pothi, or without audio now, or no save", () => {
+    expect(resumePointFor(pothi, { trackId: "77:x", position: 1 })).toBeNull();
+    expect(resumePointFor(pothi, { trackId: "9:x", position: 1 })).toBeNull();
+    expect(resumePointFor(pothi, undefined)).toBeNull();
+    expect(resumePointFor([], { trackId: "4:b", position: 1 })).toBeNull();
+  });
+
+  it("never resumes before a bani's start", () => {
+    expect(resumePointFor(pothi, { trackId: "2:a", position: -3 }).position).toBe(0);
   });
 });

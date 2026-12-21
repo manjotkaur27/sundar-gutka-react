@@ -1,6 +1,13 @@
 /* eslint-env jest */
+import TrackPlayer from "react-native-track-player";
 import { openInAppBrowser } from "./inAppBrowser";
-import { flushPendingNotificationRoute, navigateTo, navigationRef } from "./rootNavigation";
+import { clearNowPlaying, setNowPlaying } from "./nowPlaying";
+import {
+  flushPendingNotificationRoute,
+  navigateTo,
+  navigationRef,
+  openNowPlaying,
+} from "./rootNavigation";
 
 // A reminder tapped while the app is fully closed is reported before the
 // navigator exists. Its bani must still open once the navigator is ready,
@@ -157,5 +164,63 @@ describe("a tapped link", () => {
     flushPendingNotificationRoute();
     flushPendingNotificationRoute();
     expect(openInAppBrowser).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a tap on the audio player's notification", () => {
+  const pothi = { id: "p1", title: "Morning", banis: [{ id: 2 }] };
+  beforeEach(() => {
+    jest.spyOn(Date, "now").mockReturnValue(555);
+    setNowPlaying("pothi-p1", {
+      matches: (track) => track.album === "Morning",
+      screen: { kind: "pothi", pothi },
+    });
+    setNowPlaying("bani-2", {
+      matches: (track) => !track.album && track.title === "ਜਪੁ",
+      screen: { kind: "bani", id: 2, title: "jpu", titleUni: "ਜਪੁ", pothiBanis: null },
+    });
+  });
+  afterEach(() => {
+    Date.now.mockRestore();
+    clearNowPlaying("pothi-p1");
+    clearNowPlaying("bani-2");
+  });
+
+  it("opens the pothi playing, with its player up", async () => {
+    TrackPlayer.getActiveTrack.mockResolvedValueOnce({ id: "2:a", album: "Morning" });
+    await openNowPlaying();
+    expect(navigationRef.navigate).toHaveBeenCalledWith("Reader", {
+      key: "Reader-pothi-p1",
+      params: { pothi, resumeAudio: 555 },
+    });
+  });
+
+  it("opens the bani playing, with its player up", async () => {
+    TrackPlayer.getActiveTrack.mockResolvedValueOnce({ id: "a", title: "ਜਪੁ" });
+    await openNowPlaying();
+    expect(navigationRef.navigate).toHaveBeenCalledWith("Reader", {
+      key: "Reader-2",
+      params: { id: 2, title: "jpu", titleUni: "ਜਪੁ", resumeAudio: 555 },
+    });
+  });
+
+  it("waits for the navigator when the tap brought the app's screen up", async () => {
+    navigationRef.isReady.mockReturnValue(false);
+    TrackPlayer.getActiveTrack.mockResolvedValueOnce({ id: "2:a", album: "Morning" });
+    await openNowPlaying();
+    expect(navigationRef.navigate).not.toHaveBeenCalled();
+    navigationRef.isReady.mockReturnValue(true);
+    flushPendingNotificationRoute();
+    expect(navigationRef.navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it("does nothing when the player's track belongs to no screen, or there is none", async () => {
+    TrackPlayer.getActiveTrack.mockResolvedValueOnce({ id: "x", title: "other" });
+    await openNowPlaying();
+    TrackPlayer.getActiveTrack.mockResolvedValueOnce(null);
+    await openNowPlaying();
+    TrackPlayer.getActiveTrack.mockRejectedValueOnce(new Error("no player"));
+    await openNowPlaying();
+    expect(navigationRef.navigate).not.toHaveBeenCalled();
   });
 });

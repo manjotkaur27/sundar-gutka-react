@@ -1,6 +1,5 @@
 import React, { useState } from "react";
 import { Animated, Pressable, StyleSheet, View } from "react-native";
-import { Line, Svg } from "react-native-svg";
 import { useSelector } from "react-redux";
 import { useReaderTheme } from "@theme/reader";
 import PropTypes from "prop-types";
@@ -21,11 +20,6 @@ import {
 } from "../../../ReaderScreen/components/AudioPlayer/useAudioTheme";
 
 const CHEVRON_SIZE = 22;
-const LEADER_STROKE = 2;
-// A zero-length dash with round caps draws a dot the stroke's width across. The
-// leader is drawn rather than given a dotted bottom border: a dotted border on
-// one side alone draws solid on Android and not at all on iOS.
-const LEADER_DASHES = "0 6";
 const RADIO_SIZE = 20;
 const RADIO_RING = 2;
 const RADIO_DOT = 10;
@@ -56,13 +50,9 @@ const sevadarListStyles = (theme) => ({
     fontSize: theme.typography.sizes.lg,
     color: theme.c.textPrimary,
   },
-  leader: {
-    flexGrow: 1,
-    flexShrink: 1,
-    minWidth: theme.spacing.md,
-    height: LEADER_STROKE,
-  },
+  // Takes the rest of the row, so the Sevadar sits at the trailing edge.
   choice: {
+    flexGrow: 1,
     flexShrink: 1,
     textAlign: "right",
     fontFamily: theme.typography.fonts.balooPaaji,
@@ -201,20 +191,6 @@ const SevadarList = ({ entries, banis, initialOpenIndex = null, isOffline = fals
                 accessibilityLabel={`${name}, ${choice}`}
               >
                 <CustomText style={[styles.baniName, nameFont]}>{name}</CustomText>
-                <View style={styles.leader}>
-                  <Svg width="100%" height={LEADER_STROKE}>
-                    <Line
-                      x1={LEADER_STROKE / 2}
-                      y1={LEADER_STROKE / 2}
-                      x2="100%"
-                      y2={LEADER_STROKE / 2}
-                      stroke={theme.c.border}
-                      strokeWidth={LEADER_STROKE}
-                      strokeDasharray={LEADER_DASHES}
-                      strokeLinecap="round"
-                    />
-                  </Svg>
-                </View>
                 <CustomText style={[styles.choice, !hasAudio && styles.noAudio]}>
                   {choice}
                 </CustomText>

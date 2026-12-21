@@ -15,6 +15,8 @@ const HIDDEN_OFFSET_FALLBACK = 120;
 
 const Header = ({
   title,
+  subtitle = null,
+  onHeightChange = null,
   handleBackPress,
   handleBookmarkPress = null,
   handleAddToPothiPress = null,
@@ -159,7 +161,11 @@ const Header = ({
       // header: a title that wraps to two lines, or a raised OS font size, makes
       // this taller than the constant and the overflow stays parked on screen.
       // `|| FALLBACK` covers the first frame, before onLayout has reported.
-      onLayout={(e) => setMeasuredHeight(e.nativeEvent.layout.height)}
+      onLayout={(e) => {
+        const { height } = e.nativeEvent.layout;
+        setMeasuredHeight(height);
+        if (onHeightChange) onHeightChange(height);
+      }}
       style={[
         styles.animatedView,
         {
@@ -193,6 +199,14 @@ const Header = ({
             <CustomText style={[styles.headerTitleStyle, { color: headerForeground }]}>
               {title}
             </CustomText>
+            {/* A pothi read whole: the bani the reader is in, under the
+                pothi's name. It wraps rather than truncates; the header grows
+                and the page moves down with it (see the Reader). */}
+            {subtitle ? (
+              <CustomText style={[styles.headerSubtitleStyle, { color: headerForeground }]}>
+                {subtitle}
+              </CustomText>
+            ) : null}
           </View>
           <View
             style={[styles.headerRight, { minWidth: backWidth }]}
@@ -214,6 +228,10 @@ const Header = ({
 
 Header.propTypes = {
   title: PropTypes.string.isRequired,
+  /** A second line under the title. Null shows none. */
+  subtitle: PropTypes.string,
+  /** Told the header's height, divider included, whenever it changes. */
+  onHeightChange: PropTypes.func,
   handleBackPress: PropTypes.func.isRequired,
   /** Opens the bani's bookmarks. Null hides the button. */
   handleBookmarkPress: PropTypes.func,

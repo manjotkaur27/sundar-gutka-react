@@ -13,16 +13,18 @@
  *  • paused_no_net  — cloud-off icon (waiting for connection)
  *  • failed         — error icon; tap retries (or shows storage dialog)
  *  • completed      — offline-pin icon; tap → remove confirm
+ *
+ * Given `items`, one button covers several recordings (a pothi's banis): a tap
+ * downloads, stops or removes all of them, and it shows the state that needs
+ * attention first (see combinedDownloadStatus).
  */
-import React, { useEffect, useRef, useCallback } from "react";
+import React, { useEffect, useMemo, useRef, useCallback } from "react";
 import { View, Pressable, Animated, Vibration, StyleSheet } from "react-native";
 import { unlink } from "react-native-fs";
 import { useDispatch, useSelector } from "react-redux";
-import NetInfo from "@react-native-community/netinfo";
 import { Icon } from "@rneui/themed";
 import PropTypes from "prop-types";
 import {
-  enqueueDownload,
   retryDownload,
   removeDownloadQueueEntry,
   removeDownloadEntries,
@@ -33,7 +35,13 @@ import { DownloadIcon } from "@common/icons";
 import { downloadControls } from "@common/services/globalDownloadManager";
 import { STRINGS, showConfirm, showInfoToast, navigate } from "@common";
 import { useAudioTheme } from "../../useAudioTheme";
-import { getLocalTrackPath, AUDIO_DIRECTORY_PATH } from "../../utils/audioDownloader";
+import { AUDIO_DIRECTORY_PATH } from "../../utils/audioDownloader";
+import {
+  combinedDownloadStatus,
+  downloadStatusOf,
+  enqueueDownloads,
+  keyedDownloads,
+} from "../../utils/downloadTracks";
 
 // Canvas size for the icon slot (keeps every state visually aligned in the row).
 const SIZE = 40;
@@ -56,7 +64,14 @@ const s = StyleSheet.create({
   },
 });
 
-const DownloadButton = ({ track = null, baniTitle = "", baniNameUni = "", baniId = "" }) => {
+const DownloadButton = ({
+  track = null,
+  baniTitle = "",
+  baniNameUni = "",
+  baniId = "",
+  items = null,
+  title = "",
+}) => {
   const { theme } = useAudioTheme();
   const dispatch = useDispatch();
 
@@ -64,11 +79,22 @@ const DownloadButton = ({ track = null, baniTitle = "", baniNameUni = "", baniId
   const downloadRegistry = useSelector((state) => state.downloadRegistry);
   const downloadWifiOnly = useSelector((state) => state.downloadWifiOnly);
 
-  const trackKey = track?.audioUrl ? getLocalTrackPath(track.audioUrl) : null;
-  const queueEntry = trackKey ? downloadQueue[trackKey] : null;
-  const inRegistry = Boolean(trackKey && downloadRegistry[trackKey]);
-
-  const status = queueEntry?.status ?? (inRegistry ? "completed" : "idle");
+  // One recording is a list of one; the dialogs then name its Sevadar.
+  const downloads = useMemo(
+    () => keyedDownloads(items ?? [{ track, baniTitle, baniNameUni, baniId }]),
+    [items, track, baniTitle, baniNameUni, baniId]
+  );
+  const isGroup = items != null;
+  const withStatus = downloads.map((download) => ({
+    ...download,
+    status: downloadStatusOf(download.trackKey, downloadQueue, downloadRegistry),
+  }));
+  const status = combinedDownloadStatus(withStatus.map((download) => download.status));
+  const inStatus = (...statuses) => withStatus.filter((d) => statuses.includes(d.status));
+  const messageFor = (oneText, groupText) =>
+    isGroup
+      ? groupText.replace("{title}", title)
+      : oneText.replace("{title}", downloads[0]?.track.displayName ?? "");
 
   // ── Animation state (pulse for queued/retry only) ──────────────────────────
   const prevStatusRef = useRef(status);
@@ -108,75 +134,67 @@ const DownloadButton = ({ track = null, baniTitle = "", baniNameUni = "", baniId
   }, [status, pulseAnim]);
 
   // ── Tap handlers ───────────────────────────────────────────────────────────
-  const onTapIdle = useCallback(async () => {
-    if (!track?.audioUrl || !trackKey) return;
-    const enqueue = () => {
-      dispatch(
-        enqueueDownload({
-          trackKey,
-          audioUrl: track.remoteUrl || track.audioUrl,
-          displayName: track.displayName,
-          baniTitle,
-          baniNameUni: baniNameUni || baniTitle,
-          baniId,
-          sizeMB: track.trackSizeMB,
-        })
-      );
-      showInfoToast(STRINGS.DOWNLOAD_STARTED);
-    };
+  // Starts every recording not yet downloaded; the toast says so once.
+  const onTapIdle = () =>
+    enqueueDownloads({
+      dispatch,
+      items: inStatus("idle"),
+      downloadWifiOnly,
+      onQueued: () => showInfoToast(STRINGS.DOWNLOAD_STARTED),
+    });
 
-    const net = await NetInfo.fetch();
-    // Wi-Fi-only is ON and we're on cellular — offer to use mobile data, which
-    // turns the setting off and proceeds. (Positive `=== 'cellular'` test: never
-    // misfire on VPN/ethernet/unknown, which `!== 'wifi'` wrongly flags.)
-    if (downloadWifiOnly && net.type === "cellular") {
-      showConfirm({
-        title: STRINGS.WIFI_ONLY_ALERT_TITLE,
-        message: STRINGS.WIFI_ONLY_ALERT_BODY,
-        cancelText: STRINGS.cancel,
-        confirmText: STRINGS.WIFI_ONLY_USE_MOBILE_DATA,
-        onConfirm: () => {
-          dispatch(toggleDownloadWifiOnly(false));
-          enqueue();
-        },
-      });
-      return;
-    }
-    enqueue();
-  }, [track, trackKey, downloadWifiOnly, baniTitle, baniNameUni, baniId, dispatch]);
-
-  const onCancel = useCallback(() => {
-    if (!trackKey) return;
+  const onCancel = () => {
+    const underWay = inStatus("downloading", "queued", "paused_retry");
     showConfirm({
       title: STRINGS.CANCEL_DOWNLOAD_TITLE,
-      message: STRINGS.CANCEL_DOWNLOAD_BODY.replace("{title}", track?.displayName ?? ""),
+      message: messageFor(STRINGS.CANCEL_DOWNLOAD_BODY, STRINGS.POTHI_CANCEL_DOWNLOAD_BODY),
       cancelText: STRINGS.CANCEL_DOWNLOAD_KEEP,
       confirmText: STRINGS.CANCEL_DOWNLOAD_CONFIRM,
       destructive: true,
       // The manager stops the live native task and clears the queue entry.
-      onConfirm: () => downloadControls.cancel(trackKey),
+      onConfirm: () => underWay.forEach(({ trackKey }) => downloadControls.cancel(trackKey)),
     });
-  }, [track, trackKey]);
+  };
 
-  const onTapCompleted = useCallback(() => {
-    if (!trackKey) return;
+  const onTapCompleted = () => {
+    const keys = downloads.map(({ trackKey }) => trackKey);
     showConfirm({
       title: STRINGS.REMOVE_DOWNLOAD_TITLE,
-      message: STRINGS.REMOVE_DOWNLOAD_BODY.replace("{title}", track?.displayName ?? ""),
+      message: messageFor(STRINGS.REMOVE_DOWNLOAD_BODY, STRINGS.POTHI_REMOVE_DOWNLOAD_BODY),
       cancelText: STRINGS.cancel,
       neutralText: STRINGS.REMOVE_DOWNLOAD_MANAGE,
       confirmText: STRINGS.REMOVE_DOWNLOAD_CONFIRM,
       destructive: true,
       onNeutral: () => navigate("ManageDownloads"),
       onConfirm: async () => {
-        const base = `${AUDIO_DIRECTORY_PATH}/${trackKey}`;
-        await unlink(base).catch(() => {});
-        await unlink(base.replace(/\.m4a$/, ".json")).catch(() => {});
-        dispatch(removeDownloadEntries([trackKey]));
-        dispatch(removeDownloadQueueEntry(trackKey));
+        await Promise.all(
+          keys.map(async (trackKey) => {
+            const base = `${AUDIO_DIRECTORY_PATH}/${trackKey}`;
+            await unlink(base).catch(() => {});
+            await unlink(base.replace(/\.m4a$/, ".json")).catch(() => {});
+          })
+        );
+        dispatch(removeDownloadEntries(keys));
+        keys.forEach((trackKey) => dispatch(removeDownloadQueueEntry(trackKey)));
       },
     });
-  }, [track, trackKey, dispatch]);
+  };
+
+  // A failed download is tried again, along with any not started yet; a full
+  // phone is said so instead.
+  const onTapFailed = () => {
+    const failed = inStatus("failed");
+    if (failed.some((d) => downloadQueue[d.trackKey]?.errorMessage === "NOT_ENOUGH_STORAGE")) {
+      showConfirm({
+        title: STRINGS.NOT_ENOUGH_STORAGE_TITLE,
+        message: STRINGS.NOT_ENOUGH_STORAGE_BODY,
+        confirmText: STRINGS.ok,
+      });
+      return;
+    }
+    failed.forEach(({ trackKey }) => dispatch(retryDownload(trackKey)));
+    enqueueDownloads({ dispatch, items: inStatus("idle"), downloadWifiOnly });
+  };
 
   const onTapWifiOnly = useCallback(() => {
     showConfirm({
@@ -190,7 +208,7 @@ const DownloadButton = ({ track = null, baniTitle = "", baniNameUni = "", baniId
     });
   }, [dispatch]);
 
-  if (!track?.audioUrl) return null;
+  if (downloads.length === 0) return null;
 
   // Every download state — idle, downloading, downloaded, waiting, offline —
   // draws in the one interactive blue, so the control keeps a single identity as
@@ -264,23 +282,8 @@ const DownloadButton = ({ track = null, baniTitle = "", baniNameUni = "", baniId
 
   // ── FAILED ─────────────────────────────────────────────────────────────────
   if (status === "failed") {
-    const isStorageError = queueEntry?.errorMessage === "NOT_ENOUGH_STORAGE";
     return (
-      <Pressable
-        style={s.wrap}
-        hitSlop={HIT}
-        onPress={() => {
-          if (isStorageError) {
-            showConfirm({
-              title: STRINGS.NOT_ENOUGH_STORAGE_TITLE,
-              message: STRINGS.NOT_ENOUGH_STORAGE_BODY,
-              confirmText: STRINGS.ok,
-            });
-          } else if (trackKey) {
-            dispatch(retryDownload(trackKey));
-          }
-        }}
-      >
+      <Pressable style={s.wrap} hitSlop={HIT} onPress={onTapFailed}>
         <Icon name="error-outline" type="material" size={22} color={theme.c.error} />
       </Pressable>
     );
@@ -304,6 +307,17 @@ DownloadButton.propTypes = {
   baniTitle: PropTypes.string,
   baniNameUni: PropTypes.string,
   baniId: PropTypes.string,
+  /** Several recordings under one button: `{ track, baniTitle, baniNameUni, baniId }`. */
+  items: PropTypes.arrayOf(
+    PropTypes.shape({
+      track: PropTypes.shape({ audioUrl: PropTypes.string }),
+      baniTitle: PropTypes.string,
+      baniNameUni: PropTypes.string,
+      baniId: PropTypes.string,
+    })
+  ),
+  /** What `items` make up (a pothi's name), for the stop and remove dialogs. */
+  title: PropTypes.string,
 };
 
 export default DownloadButton;

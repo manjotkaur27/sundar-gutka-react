@@ -30,6 +30,8 @@ import {
 import NetworkProvider from "./src/common/context/NetworkProvider";
 import { TextScaleProvider } from "./src/common/context/TextScaleContext";
 import ThemeProvider from "./src/common/context/ThemeProvider";
+import useLanguageCheck from "./src/common/hooks/useLanguageCheck";
+import useNowPlayingTap from "./src/common/hooks/useNowPlayingTap";
 import useOfflinePlaybackGuard from "./src/common/hooks/useOfflinePlaybackGuard";
 import useOfflineSyncToast from "./src/common/hooks/useOfflineSyncToast";
 import useOnboardingTrigger from "./src/common/hooks/useOnboardingTrigger";
@@ -37,6 +39,7 @@ import usePothiSync from "./src/common/hooks/usePothiSync";
 import useReminderRearm from "./src/common/hooks/useReminderRearm";
 import useSsoSession from "./src/common/hooks/useSsoSession";
 import useStorageMigration from "./src/common/hooks/useStorageMigration";
+import startNowPlayingProgress from "./src/common/nowPlayingProgress";
 import useGlobalDownloadManager from "./src/common/services/globalDownloadManager";
 import useAudioCatalogSync from "./src/common/services/useAudioCatalogSync";
 import toastConfig from "./src/common/toastConfig";
@@ -56,6 +59,9 @@ import useRemoteThemesSync from "./src/services/themes/useRemoteThemesSync";
 import useTukBookmarksSync from "./src/services/tukBookmarks/useTukBookmarksSync";
 
 const { store, persistor } = createStore();
+// Where the audio is goes on being saved for as long as it plays, whatever
+// screen it came from — for the app's whole life, so not from a component.
+startNowPlayingProgress(store);
 
 /**
  * After redux-persist rehydrates the store, sync the localization library
@@ -76,6 +82,7 @@ const GlobalServices = () => {
   useStorageMigration();
   useOfflinePlaybackGuard();
   useOnboardingTrigger();
+  useLanguageCheck();
   useOfflineSyncToast();
   useReminderRearm();
   // Push: registers this device's FCM token with the account, keeps its
@@ -89,6 +96,8 @@ const GlobalServices = () => {
   // screen that resolves a theme.
   useRemoteThemesSync();
   useSsoSession();
+  // A tap on the audio player's notification opens what is playing.
+  useNowPlayingTap();
   // Offline audio parity: warms the manifest + lyrics caches for every audio
   // bani, so audio a user never opened online still plays offline. It went
   // missing from this list in a July commit that never mentioned it, and with

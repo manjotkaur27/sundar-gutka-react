@@ -4,12 +4,13 @@ import TrackPlayer from "react-native-track-player";
 import { useDispatch, useSelector } from "react-redux";
 import { useIsFocused } from "@react-navigation/native";
 import PropTypes from "prop-types";
+import { clearNowPlaying, setNowPlaying } from "@common/nowPlaying";
 import { baniName } from "@common/reminders/title";
-import { pauseTrack } from "@common/TrackPlayerUtils";
 import { actions } from "@common";
 import { useAudioSyncScroll } from "../../ReaderScreen/components/AudioPlayer/hooks";
 import requestBaniAudio from "../../ReaderScreen/components/AudioPlayer/utils/requestBaniAudio";
-import { buildPothiPlaylist } from "../audio/pothiPlaylist";
+import { buildPothiPlaylist, queueIdFor, resumePointFor } from "../audio/pothiPlaylist";
+import usePothiDownloads from "../audio/usePothiDownloads";
 import usePothiPlayer from "../audio/usePothiPlayer";
 import usePothiBanis from "../hooks/usePothiBanis";
 import jumpToPothiBani from "../jumpToPothiBani";
@@ -24,18 +25,23 @@ import PothiPlayer from "./PothiPlayer";
  *
  * The audio rules are the bani player's (AudioPlayer and AudioControlBar), kept
  * the same so the two behave alike:
- * - leaving the screen, or the screen going away, pauses;
+ * - leaving the screen does not stop the audio; it plays on in the background
+ *   and from the notification, which brings the pothi back when tapped;
  * - coming back carries on only with Autoplay on;
- * - the Music tab starts audio only with Autoplay on.
- * The app going to the background (usePauseAudioOnExit) and audio focus (a
- * call, another app; TrackPlayerService) are handled app-wide, for both.
+ * - the Music tab starts audio only with Autoplay on;
+ * - where the audio was is saved, and Play takes it up there.
+ * Audio focus (a call, another app) is handled app-wide in TrackPlayerService,
+ * and the place saved as the audio plays, wherever the app is, by
+ * nowPlayingProgress.
  */
 const PothiReaderAudio = ({
   pothi,
   autoplay,
+  resumeAudio = null,
   webViewRef,
   navigation,
   pageLoadTick,
+  pageReady,
   liftStyle,
   onActivity,
 }) => {
@@ -47,15 +53,33 @@ const PothiReaderAudio = ({
   const baniLength = useSelector((state) => state.baniLength);
   const catalog = useSelector((state) => state.audioCatalog);
   const audioManifest = useSelector((state) => state.audioManifest);
+  const downloadRegistry = useSelector((state) => state.downloadRegistry);
   const defaultAudio = useSelector((state) => state.defaultAudio);
+  // Saved under the pothi, beside the banis' own (see AudioControlBar).
+  const progressKey = `pothi-${pothi.id}`;
+  const savedProgress = useSelector((state) => state.audioProgress?.[progressKey]);
   const isAudioFeatureOn = isAudioFeatureEnabled ?? true;
   const showAudio = isAudioFeatureOn && isAudio;
+  // Opened with Play, or from the player's notification: the player is up.
+  const opensWithPlayer = Boolean(autoplay || resumeAudio);
 
   const baniIds = useMemo(() => pothi.banis.map((bani) => Number(bani.id)), [pothi]);
   const banis = usePothiBanis(baniIds);
   const entries = useMemo(
-    () => buildPothiPlaylist({ baniIds, catalog, audioManifest, defaultAudio, baniLength }),
-    [baniIds, catalog, audioManifest, defaultAudio, baniLength]
+    () =>
+      buildPothiPlaylist({
+        baniIds,
+        catalog,
+        audioManifest,
+        downloadRegistry,
+        defaultAudio,
+        baniLength,
+      }),
+    [baniIds, catalog, audioManifest, downloadRegistry, defaultAudio, baniLength]
+  );
+  const resumePoint = useMemo(
+    () => resumePointFor(entries, savedProgress),
+    [entries, savedProgress]
   );
 
   // The lock screen and notification name the bani in Unicode, which every
@@ -69,49 +93,100 @@ const PothiReaderAudio = ({
     titleFor: notificationTitleFor,
     albumTitle: pothi.title,
     enabled: showAudio,
+    resumePoint,
   });
   const currentEntry = player.currentEntryIndex != null ? entries[player.currentEntryIndex] : null;
+  // Every bani's recording, downloaded as the audio plays when the user has
+  // auto-download on, and all at once from the player's download button.
+  const downloads = usePothiDownloads({ entries, banis, streaming: player.isActive });
 
   useAudioSyncScroll(
     player.progress,
     showAudio && player.isPlaying,
     webViewRef,
     currentEntry?.track?.lyricsUrl ?? null,
-    null,
+    player.seekSync,
     currentEntry?.baniId ?? null
   );
 
-  // Opened with Play, the player is up from the start; opened with Read, it is
-  // not, whatever the last bani left behind.
+  // Opened with Play (or from the notification) the player is up from the
+  // start; opened with Read, it is not, whatever the last bani left behind.
   useEffect(() => {
-    dispatch(actions.toggleAudio(Boolean(autoplay)));
-  }, [dispatch, autoplay]);
+    dispatch(actions.toggleAudio(opensWithPlayer));
+  }, [dispatch, opensWithPlayer, resumeAudio]);
 
-  // Once the playlist is known: Play starts the pothi from its first bani;
-  // Read takes up the pothi's own queue if it is still loaded and paused.
-  // Waits for the bani records too: the lock screen's titles are taken from
-  // them when the queue is built.
+  // Once the playlist is known: the pothi's own queue, if it is still loaded,
+  // is taken up — playing on in the background, or paused. Play then carries
+  // it on, or with nothing loaded starts where the audio was left, or from the
+  // first bani. Waits for the bani records too: the lock screen's titles are
+  // taken from them when the queue is built.
   const openedRef = useRef(false);
   useEffect(() => {
     if (openedRef.current || entries.length === 0 || !banis.some(Boolean)) return;
     openedRef.current = true;
-    if (autoplay) player.startAt(0);
-    else player.adoptQueue();
+    Promise.resolve(player.adoptQueue()).then(() => {
+      if (autoplay) player.play();
+    });
   }, [autoplay, entries, banis, player]);
 
+  // A notification tap on a pothi already open: its queue is still here.
+  const lastResumeRef = useRef(resumeAudio);
   useEffect(() => {
-    const unsubscribeBlur = navigation.addListener("blur", () => {
-      pauseTrack().catch(() => {});
-    });
-    return unsubscribeBlur;
-  }, [navigation]);
+    if (!resumeAudio || resumeAudio === lastResumeRef.current) return;
+    lastResumeRef.current = resumeAudio;
+    player.adoptQueue();
+  }, [resumeAudio, player]);
 
-  useEffect(
-    () => () => {
-      pauseTrack().catch(() => {});
-    },
-    []
-  );
+  // Tapping the player's notification opens this pothi while its audio is
+  // the player's, and its place goes on being saved under the pothi. Kept
+  // after the screen closes — that is when it is needed.
+  const nowPlayingKey = `pothi-${pothi.id}`;
+  useEffect(() => {
+    if (!player.isActive) return;
+    const ids = new Set(baniIds.map(String));
+    setNowPlaying(nowPlayingKey, {
+      matches: (track) =>
+        track.album === pothi.title && ids.has(String(track.id).split(":")[0]),
+      screen: { kind: "pothi", pothi },
+      progressKeyFor: () => progressKey,
+    });
+  }, [player.isActive, nowPlayingKey, pothi, baniIds, progressKey]);
+
+  // Where the audio is, saved for Play to take up — read through refs so the
+  // savers below stay put while it plays.
+  const playerRef = useRef(player);
+  playerRef.current = player;
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
+  const saveProgress = useCallback(() => {
+    const { currentEntryIndex, progress } = playerRef.current;
+    const entry = currentEntryIndex != null ? entriesRef.current[currentEntryIndex] : null;
+    if (!entry?.track) return;
+    dispatch(
+      actions.setAudioProgress(progressKey, queueIdFor(entry), Number(progress?.position) || 0)
+    );
+  }, [dispatch, progressKey]);
+
+  // The run played out (to the pothi's end, or to a bani without audio, which
+  // Play carries on after): nothing is left to take up. Closing is not that.
+  const closingRef = useRef(false);
+  const wasActiveRef = useRef(false);
+  useEffect(() => {
+    if (wasActiveRef.current && !player.isActive && !closingRef.current) {
+      dispatch(actions.clearAudioProgress(progressKey));
+    }
+    closingRef.current = false;
+    wasActiveRef.current = player.isActive;
+  }, [player.isActive, dispatch, progressKey]);
+
+  // Saved on the way out of the screen, as it is left.
+  useEffect(() => {
+    const unsubscribeBlur = navigation.addListener("blur", saveProgress);
+    return () => {
+      unsubscribeBlur();
+      saveProgress();
+    };
+  }, [navigation, saveProgress]);
 
   useEffect(() => {
     const unsubscribeFocus = navigation.addListener("focus", () => {
@@ -126,13 +201,13 @@ const PothiReaderAudio = ({
   const shownRef = useRef(null);
   useEffect(() => {
     if (shownRef.current === null) {
-      if (showAudio === (isAudioFeatureOn && Boolean(autoplay))) shownRef.current = showAudio;
+      if (showAudio === (isAudioFeatureOn && opensWithPlayer)) shownRef.current = showAudio;
       return;
     }
     if (shownRef.current === showAudio) return;
     shownRef.current = showAudio;
     if (showAudio && isAudioAutoPlay && isFocused && !player.isPlaying) player.play();
-  }, [showAudio, isAudioFeatureOn, autoplay, isAudioAutoPlay, isFocused, player]);
+  }, [showAudio, isAudioFeatureOn, opensWithPlayer, isAudioAutoPlay, isFocused, player]);
 
   // The page follows the audio from bani to bani: it goes to the top of each
   // bani as it starts, and sync scroll (when on) takes over from its first
@@ -147,17 +222,17 @@ const PothiReaderAudio = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [player.currentEntryIndex]);
 
-  // Opened with Play, the page goes to the bani the audio starts in once it
-  // has loaded — over the saved reading position the Reader restores, which
+  // Opened with the player up, the page goes to the bani the audio is in once
+  // it has loaded — over the saved reading position the Reader restores, which
   // belongs to the reading, not to the audio. A jump posted before the page
   // loaded is lost, so this waits for the load.
   const landedRef = useRef(false);
   useEffect(() => {
-    if (!autoplay || landedRef.current || pageLoadTick === 0) return;
+    if (!opensWithPlayer || landedRef.current || pageLoadTick === 0) return;
     if (player.currentEntryIndex == null) return;
     landedRef.current = true;
     jumpToPothiBani(webViewRef, player.currentEntryIndex, "instant");
-  }, [autoplay, pageLoadTick, player.currentEntryIndex, webViewRef]);
+  }, [opensWithPlayer, pageLoadTick, player.currentEntryIndex, webViewRef]);
 
   // Audio stopped at a bani with no recording: take the reader to it — the
   // player says to read it, and Play carries on after it.
@@ -176,13 +251,17 @@ const PothiReaderAudio = ({
   }, [player.stoppedAt, banis, baniIds, baniLength]);
 
   const closePlayer = useCallback(() => {
+    saveProgress();
+    closingRef.current = true;
+    clearNowPlaying(nowPlayingKey);
     player.close();
     dispatch(actions.toggleAudio(false));
-  }, [player, dispatch]);
+  }, [saveProgress, nowPlayingKey, player, dispatch]);
 
   const setRate = useCallback((rate) => TrackPlayer.setRate(rate).catch(() => {}), []);
 
-  if (!showAudio) return null;
+  // The queue above runs from the start; the player shows once the page does.
+  if (!showAudio || !pageReady) return null;
   return (
     // Touching the player counts as activity, so the bars (and the player
     // lifted above them) don't drop mid-interaction.
@@ -190,6 +269,8 @@ const PothiReaderAudio = ({
       <PothiPlayer
         entries={entries}
         banis={banis}
+        downloads={downloads}
+        title={pothi.title}
         player={player}
         stoppedAt={player.stoppedAt}
         onRequestAudio={requestStoppedAudio}
@@ -202,16 +283,21 @@ const PothiReaderAudio = ({
 
 PothiReaderAudio.propTypes = {
   pothi: PropTypes.shape({
+    id: PropTypes.oneOfType([PropTypes.number, PropTypes.string]).isRequired,
     title: PropTypes.string,
     banis: PropTypes.arrayOf(
       PropTypes.shape({ id: PropTypes.oneOfType([PropTypes.number, PropTypes.string]) })
     ).isRequired,
   }).isRequired,
   autoplay: PropTypes.bool.isRequired,
+  /** Set (to the tap's time) when opened from the player's notification. */
+  resumeAudio: PropTypes.number,
   webViewRef: PropTypes.shape({ current: PropTypes.shape() }).isRequired,
   navigation: PropTypes.shape({ addListener: PropTypes.func }).isRequired,
   /** Counts the page's loads; 0 until it first loads. */
   pageLoadTick: PropTypes.number.isRequired,
+  /** Whether the page is on screen for the player to sit over. */
+  pageReady: PropTypes.bool.isRequired,
   liftStyle: PropTypes.shape().isRequired,
   onActivity: PropTypes.func.isRequired,
 };

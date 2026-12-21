@@ -113,10 +113,10 @@ jest.mock("../../../ReaderScreen/components/AudioPlayer/components/AudioSettings
   const { View } = require("react-native");
   return () => <View testID="settings-panel" />;
 });
-jest.mock(
-  "../../../ReaderScreen/components/AudioPlayer/components/DownloadButton",
-  () => () => null
-);
+jest.mock("../../../ReaderScreen/components/AudioPlayer/components/DownloadButton", () => {
+  const { View } = require("react-native");
+  return (props) => <View testID="download-button" {...props} />;
+});
 jest.mock("../../../ReaderScreen/components/AudioPlayer/components/MinimizePlayer", () => {
   const { View } = require("react-native");
   return (props) => <View testID="mini-player" {...props} />;
@@ -166,6 +166,7 @@ const BANIS = [
   { id: 9, gurmukhiUni: "ਸ਼ਬਦ ਹਜ਼ਾਰੇ" },
   { id: 4, gurmukhiUni: "ਜਾਪੁ ਸਾਹਿਬ" },
 ];
+const DOWNLOADS = [{ trackKey: "a/japji.m4a" }, { trackKey: "a/jaap.m4a" }];
 
 const makePlayer = (over = {}) => ({
   currentEntryIndex: null,
@@ -186,6 +187,8 @@ const mount = (props = {}) =>
     <PothiPlayer
       entries={ENTRIES}
       banis={BANIS}
+      downloads={DOWNLOADS}
+      title="My pothi"
       player={makePlayer()}
       onRequestAudio={jest.fn()}
       onClose={jest.fn()}
@@ -202,6 +205,13 @@ describe("the track row", () => {
     expect(screen.getByText("ਜਪੁਜੀ ਸਾਹਿਬ")).toBeTruthy();
     expect(screen.getByText("Bhai A · Bani 1 of 3")).toBeTruthy();
     expect(screen.getByText("0:00 / 20:00")).toBeTruthy();
+  });
+
+  it("has one download button for the audio of the whole pothi", () => {
+    const button = mount().getByTestId("download-button");
+    expect(button.props.items).toBe(DOWNLOADS);
+    expect(button.props.title).toBe("My pothi");
+    expect(button.props.track).toBeUndefined();
   });
 
   it("follows the bani playing, with the player's clock", () => {

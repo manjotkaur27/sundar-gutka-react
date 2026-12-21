@@ -31,6 +31,16 @@ public class SplashActivity extends AppCompatActivity {
         if (extras != null) {
             intent.putExtras(extras);
         }
+        // The audio player's notification launches this activity too, with a
+        // URL as the intent's data that says the tap came from it. React
+        // Native reports a URL to the app (Linking) only for a VIEW intent's
+        // data on MainActivity, so the action and data are carried across as
+        // well, or the tap cannot open what is playing. A launcher tap has no
+        // data and is unchanged.
+        if (getIntent().getData() != null) {
+            intent.setAction(Intent.ACTION_VIEW);
+            intent.setData(getIntent().getData());
+        }
         startActivity(intent);
         finish();
     }

@@ -238,6 +238,17 @@ const useGlobalDownloadManager = () => {
     stallTimersRef.current.set(trackKey, t);
   };
 
+  // Stop whatever is transferring and hold everything waiting, while the
+  // connection is one downloads may not use. They restart from zero once it is.
+  const holdDownloads = (status) => {
+    Object.values(queueRef.current).forEach((t) => {
+      if (t.status === "downloading") stopActiveTask(t.trackKey);
+      if (t.status === "downloading" || t.status === "queued") {
+        dispatchRef.current(updateDownloadStatus(t.trackKey, status));
+      }
+    });
+  };
+
   // Install the imperative cancel control used by the UI.
   useEffect(() => {
     downloadControls.cancel = async (trackKey) => {
@@ -472,6 +483,13 @@ const useGlobalDownloadManager = () => {
 
       await ensureArtistDirectory(artistName);
 
+      // The awaits above leave a gap in which Wi-Fi only can be switched on, or
+      // Wi-Fi lost, after the queue processor let this entry through.
+      if (wifiOnlyRef.current && !networkRef.current.isWifi) {
+        dispatchRef.current(updateDownloadStatus(trackKey, "paused_wifi_only"));
+        return;
+      }
+
       dispatchRef.current(updateDownloadStatus(trackKey, "downloading"));
 
       if (!configAppliedRef.current) {
@@ -666,21 +684,11 @@ const useGlobalDownloadManager = () => {
 
       if (!isConnected) {
         // Offline: stop any in-flight transfer and mark everything waiting.
-        Object.values(queueRef.current).forEach((t) => {
-          if (t.status === "downloading") stopActiveTask(t.trackKey);
-          if (t.status === "downloading" || t.status === "queued") {
-            dispatch(updateDownloadStatus(t.trackKey, "paused_no_network"));
-          }
-        });
+        holdDownloads("paused_no_network");
       } else if (!isWifi && wifiOnlyRef.current) {
         // Switched to cellular while WiFi-only is ON — stop so no metered bytes
         // flow, and mark waiting. Restarts from zero when WiFi returns.
-        Object.values(queueRef.current).forEach((t) => {
-          if (t.status === "downloading") stopActiveTask(t.trackKey);
-          if (t.status === "downloading" || t.status === "queued") {
-            dispatch(updateDownloadStatus(t.trackKey, "paused_wifi_only"));
-          }
-        });
+        holdDownloads("paused_wifi_only");
       } else {
         // Back on an allowed network — re-queue everything that was waiting,
         // plus anything that exhausted its retries while offline ('failed') so
@@ -693,10 +701,16 @@ const useGlobalDownloadManager = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // When WiFi-only is turned OFF while on cellular, release the gate.
+  // WiFi-only turned ON while on cellular stops what is downloading now — the
+  // queue processor only holds back what has not started. Turned OFF, it
+  // releases what it held.
   useEffect(() => {
-    if (!downloadWifiOnly && networkRef.current.isConnected) {
+    const { isConnected, isWifi } = networkRef.current;
+    if (!isConnected) return;
+    if (!downloadWifiOnly) {
       dispatch(requeuePausedDownloads(["paused_wifi_only"]));
+    } else if (!isWifi) {
+      holdDownloads("paused_wifi_only");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [downloadWifiOnly]);

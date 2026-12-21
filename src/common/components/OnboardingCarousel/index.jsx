@@ -17,9 +17,9 @@ import { ONBOARDING_SLIDES } from "./slides";
 import createStyles from "./style";
 
 // Concrete languages offered in the globe picker, in a fixed, intentional order
-// (Gurmukhi/Devanagari first, then the Latin-script locales). "Default"
-// (device-locale) is intentionally dropped — the picker is for an explicit pick.
-const LANGUAGE_ORDER = ["pa", "en-US", "hi", "it", "es", "fr"];
+// (Gurmukhi/Devanagari first, then the Latin-script locales). English is the
+// "DEFAULT" entry, the one English choice the app offers.
+const LANGUAGE_ORDER = ["pa", "DEFAULT", "hi", "it", "es", "fr"];
 
 /**
  * Full-screen onboarding carousel — the text + screenshot guide that replaced
@@ -55,8 +55,7 @@ const OnboardingCarousel = () => {
     return acc;
   }, {});
   const languages = LANGUAGE_ORDER.map((key) => byKey[key]).filter(Boolean);
-  const effectiveLanguage = language === "DEFAULT" ? "en-US" : language;
-  const currentLangTitle = byKey[effectiveLanguage]?.title;
+  const currentLangTitle = byKey[language]?.title;
 
   // Every exit reports which one it was, and where. Skipping on the first
   // slide and finishing the last are the same "seen" to the store and opposite
@@ -252,12 +251,12 @@ const OnboardingCarousel = () => {
                 <CustomText
                   style={[
                     styles.langItemText,
-                    effectiveLanguage === key && styles.langItemTextActive,
+                    language === key && styles.langItemTextActive,
                   ]}
                 >
                   {title}
                 </CustomText>
-                {effectiveLanguage === key && (
+                {language === key && (
                   <Icon name="check" type="material" size={18} color={theme.c.primary} />
                 )}
               </Pressable>

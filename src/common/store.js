@@ -32,6 +32,18 @@ export const persistConfig = {
 };
 const persistedReducer = persistReducer(persistConfig, reducer);
 
+// The app's one persistor, once `configure` has made it.
+let activePersistor = null;
+
+/**
+ * Writes the store to disk now. redux-persist writes from a JS timer, and
+ * Android stops JS timers once the app goes to the background — so something
+ * saved on the way out sits unwritten until the next resume, and is lost if the
+ * app is closed or killed before then. Call this after such a save.
+ */
+export const flushPersistedState = () =>
+  activePersistor ? activePersistor.flush().catch(() => {}) : Promise.resolve();
+
 const configure = () => {
   const store = configureStore({
     reducer: persistedReducer,
@@ -52,6 +64,7 @@ const configure = () => {
       }).concat(crashlyticsMiddleware),
   });
   const persistor = persistStore(store);
+  activePersistor = persistor;
   return { store, persistor };
 };
 

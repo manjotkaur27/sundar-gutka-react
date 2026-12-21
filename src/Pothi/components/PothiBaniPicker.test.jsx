@@ -1,10 +1,12 @@
 /* eslint-env jest */
 import React from "react";
 
-import { fireEvent, render } from "@testing-library/react-native";
+import { act, fireEvent, render } from "@testing-library/react-native";
 
 import PothiBaniPicker from "./PothiBaniPicker";
 
+// The Sheet's onDismiss, as the picker last passed it.
+let mockOnDismiss;
 jest.mock("@common", () => ({ STRINGS: { bookmarks: "Bookmarks" } }));
 jest.mock("@common/hooks/useBaniTitle", () => () => ({
   titleFor: (bani) => bani.gurmukhiUni,
@@ -14,10 +16,12 @@ jest.mock("../../common/components/ui", () => {
   const ReactModule = require("react");
   const { Pressable, Text, View } = require("react-native");
   return {
-    Sheet: ({ visible, title, children }) =>
-      visible
+    Sheet: ({ visible, title, children, onDismiss }) => {
+      mockOnDismiss = onDismiss;
+      return visible
         ? ReactModule.createElement(View, { testID: "sheet", accessibilityLabel: title }, children)
-        : null,
+        : null;
+    },
     Row: ({ title, onPress }) =>
       ReactModule.createElement(
         Pressable,
@@ -53,11 +57,16 @@ it("lists the pothi's banis in its order under Bookmarks", () => {
   expect(screen.getAllByText(/ਬਾਣੀ/).map((t) => t.props.children)).toEqual(["ਬਾਣੀ 2", "ਬਾਣੀ 4"]);
 });
 
-it("closes and hands back the bani picked", () => {
+it("closes, and hands back the bani picked only once the sheet has gone", () => {
   const { screen, onClose, onPick } = mount();
   fireEvent.press(screen.getByLabelText("ਬਾਣੀ 4"));
   expect(onClose).toHaveBeenCalled();
+  expect(onPick).not.toHaveBeenCalled();
+  act(() => mockOnDismiss());
   expect(onPick).toHaveBeenCalledWith({ id: 4, gurmukhiUni: "ਬਾਣੀ 4" });
+  // A later close without a pick opens nothing.
+  act(() => mockOnDismiss());
+  expect(onPick).toHaveBeenCalledTimes(1);
 });
 
 it("shows nothing while closed", () => {

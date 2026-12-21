@@ -23,7 +23,10 @@ const useBookmarks = (webViewRef, shabad, bookmarkPosition, onJump) => {
       if (typeof onJump === "function") {
         onJump(bookmarkPosition);
       }
-      webViewRef.current.postMessage(JSON.stringify({ bookmark: bookmarkPosition }));
+      // Centred, so the header and bottom bar never cover the line.
+      webViewRef.current.postMessage(
+        JSON.stringify({ bookmark: bookmarkPosition, block: "center" })
+      );
       dispatch(setBookmarkPosition(-1));
     }
   }, [bookmarkPosition, webViewRef.current, shabad]);

@@ -2,11 +2,12 @@
 /* eslint-disable react/jsx-props-no-spreading */
 import React from "react";
 
-import { act, render } from "@testing-library/react-native";
+import { act, render, waitFor } from "@testing-library/react-native";
 
-import { pauseTrack } from "@common/TrackPlayerUtils";
+import { nowPlayingFor } from "@common/nowPlaying";
 
 import requestBaniAudio from "../../ReaderScreen/components/AudioPlayer/utils/requestBaniAudio";
+import usePothiDownloads from "../audio/usePothiDownloads";
 
 import PothiReaderAudio from "./PothiReaderAudio";
 
@@ -23,9 +24,15 @@ jest.mock("react-native-track-player", () => ({
   default: { setRate: jest.fn(() => Promise.resolve()) },
 }));
 jest.mock("@common", () => ({
-  actions: { toggleAudio: (value) => ({ type: "TOGGLE_AUDIO", value }) },
+  actions: {
+    toggleAudio: (value) => ({ type: "TOGGLE_AUDIO", value }),
+    setAudioProgress: (baniId, trackId, position) => ({
+      type: "SET_AUDIO_PROGRESS",
+      payload: { baniId, trackId, position },
+    }),
+    clearAudioProgress: (baniId) => ({ type: "CLEAR_AUDIO_PROGRESS", payload: { baniId } }),
+  },
 }));
-jest.mock("@common/TrackPlayerUtils", () => ({ pauseTrack: jest.fn(() => Promise.resolve()) }));
 jest.mock("@common/reminders/title", () => ({ baniName: (bani) => bani?.gurmukhiUni ?? "" }));
 jest.mock("../../ReaderScreen/components/AudioPlayer/hooks", () => ({
   useAudioSyncScroll: jest.fn(),
@@ -33,7 +40,12 @@ jest.mock("../../ReaderScreen/components/AudioPlayer/hooks", () => ({
 jest.mock("../../ReaderScreen/components/AudioPlayer/utils/requestBaniAudio", () => jest.fn());
 jest.mock("../audio/pothiPlaylist", () => ({
   buildPothiPlaylist: ({ baniIds }) =>
-    baniIds.map((baniId) => ({ baniId, track: baniId === 9 ? null : { lyricsUrl: "l" } })),
+    baniIds.map((baniId) => ({
+      baniId,
+      track: baniId === 9 ? null : { id: `t${baniId}`, lyricsUrl: "l" },
+    })),
+  queueIdFor: (entry) => `${entry.baniId}:${entry.track.id}`,
+  resumePointFor: (entries, saved) => (saved ? { saved } : null),
 }));
 jest.mock(
   "../hooks/usePothiBanis",
@@ -42,12 +54,15 @@ jest.mock(
 // The player hook is covered by its own suite; the test drives its state.
 let mockPlayer;
 jest.mock("../audio/usePothiPlayer", () => () => mockPlayer);
+// Downloads are covered by their own suite.
+const mockDownloads = [{ trackKey: "a/t2.m4a" }];
+jest.mock("../audio/usePothiDownloads", () => jest.fn(() => mockDownloads));
 jest.mock("./PothiPlayer", () => {
   const { View } = require("react-native");
   return (props) => <View testID="pothi-player" {...props} />;
 });
 
-const pothi = { title: "My pothi", banis: [{ id: 2 }, { id: 9 }, { id: 4 }] };
+const pothi = { id: "p1", title: "My pothi", banis: [{ id: 2 }, { id: 9 }, { id: 4 }] };
 
 const makeNavigation = () => {
   const listeners = {};
@@ -70,6 +85,7 @@ const mount = (props = {}) => {
       webViewRef={{ current: { postMessage } }}
       navigation={navigation}
       pageLoadTick={0}
+      pageReady
       liftStyle={{}}
       onActivity={jest.fn()}
       {...props}
@@ -93,8 +109,9 @@ beforeEach(() => {
     isActive: false,
     isPlaying: false,
     progress: { position: 0 },
+    seekSync: null,
     startAt: jest.fn(),
-    adoptQueue: jest.fn(),
+    adoptQueue: jest.fn(() => Promise.resolve(false)),
     play: jest.fn(),
     close: jest.fn(),
   };
@@ -108,10 +125,25 @@ describe("opening", () => {
     expect(mockPlayer.startAt).not.toHaveBeenCalled();
   });
 
-  it("opened with Play: brings the player up and plays from the first bani", () => {
+  it("opened with Play: brings the player up, takes up its queue if loaded, and plays", async () => {
     mount({ autoplay: true });
     expect(mockDispatch).toHaveBeenCalledWith({ type: "TOGGLE_AUDIO", value: true });
-    expect(mockPlayer.startAt).toHaveBeenCalledWith(0);
+    expect(mockPlayer.adoptQueue).toHaveBeenCalledTimes(1);
+    // Play itself starts where the audio was left, or from the first bani.
+    await waitFor(() => expect(mockPlayer.play).toHaveBeenCalledTimes(1));
+  });
+
+  it("opened from the player's notification: brings the player up on the queue", async () => {
+    const { rerender } = mount({ resumeAudio: 111 });
+    expect(mockDispatch).toHaveBeenCalledWith({ type: "TOGGLE_AUDIO", value: true });
+    expect(mockPlayer.adoptQueue).toHaveBeenCalledTimes(1);
+    await act(async () => {});
+    expect(mockPlayer.play).not.toHaveBeenCalled();
+    // A second tap with the pothi still open.
+    mockDispatch.mockClear();
+    rerender({ resumeAudio: 222 });
+    expect(mockDispatch).toHaveBeenCalledWith({ type: "TOGGLE_AUDIO", value: true });
+    expect(mockPlayer.adoptQueue).toHaveBeenCalledTimes(2);
   });
 
   it("shows the player only while audio is on", () => {
@@ -130,15 +162,30 @@ describe("opening", () => {
     const { screen } = mount();
     expect(screen.queryByTestId("pothi-player")).toBeNull();
   });
+
+  it("holds the player back until the page is on screen, while the audio gets ready", () => {
+    mockState = { ...mockState, isAudio: true };
+    const { screen, rerender } = mount({ autoplay: true, pageReady: false });
+    expect(screen.queryByTestId("pothi-player")).toBeNull();
+    expect(mockPlayer.adoptQueue).toHaveBeenCalled();
+
+    rerender({ pageReady: true });
+    expect(screen.getByTestId("pothi-player")).toBeTruthy();
+  });
 });
 
 describe("the bani player's audio rules", () => {
-  it("pauses when the screen is left, and when it goes away", () => {
+  it("plays on when the screen is left or goes away, saving where it is", () => {
+    mockPlayer = { ...mockPlayer, isActive: true, isPlaying: true, currentEntryIndex: 2 };
+    mockPlayer.progress = { position: 33 };
     const { navigation, screen } = mount();
     act(() => navigation.fire("blur"));
-    expect(pauseTrack).toHaveBeenCalledTimes(1);
+    const saved = { type: "SET_AUDIO_PROGRESS", payload: { baniId: "pothi-p1", trackId: "4:t4", position: 33 } };
+    expect(mockDispatch).toHaveBeenCalledWith(saved);
+    mockDispatch.mockClear();
     screen.unmount();
-    expect(pauseTrack).toHaveBeenCalledTimes(2);
+    expect(mockDispatch).toHaveBeenCalledWith(saved);
+    expect(mockPlayer.close).not.toHaveBeenCalled();
   });
 
   it("carries on when the screen comes back only with Autoplay on", () => {
@@ -219,11 +266,75 @@ describe("the player's actions", () => {
     });
   });
 
+  it("downloads the pothi's audio while it plays, and gives the player all of it", () => {
+    mockState = { ...mockState, isAudio: true };
+    mockPlayer.isActive = true;
+    const { screen } = mount();
+    expect(usePothiDownloads).toHaveBeenLastCalledWith(
+      expect.objectContaining({ streaming: true })
+    );
+    const { entries } = usePothiDownloads.mock.calls.at(-1)[0];
+    expect(entries.map((entry) => entry.baniId)).toEqual([2, 9, 4]);
+    const playerProps = screen.getByTestId("pothi-player").props;
+    expect(playerProps.downloads).toBe(mockDownloads);
+    expect(playerProps.title).toBe("My pothi");
+  });
+
   it("closing empties the player and puts it away", () => {
     mockState = { ...mockState, isAudio: true };
     const { screen } = mount();
     act(() => screen.getByTestId("pothi-player").props.onClose());
     expect(mockPlayer.close).toHaveBeenCalled();
     expect(mockDispatch).toHaveBeenCalledWith({ type: "TOGGLE_AUDIO", value: false });
+  });
+});
+
+describe("where the audio was", () => {
+  const savedAt = (position, trackId = "2:t2") => ({
+    type: "SET_AUDIO_PROGRESS",
+    payload: { baniId: "pothi-p1", trackId, position },
+  });
+
+  it("goes on being saved under the pothi as it plays, wherever the app is", () => {
+    mockPlayer = { ...mockPlayer, isActive: true, isPlaying: true, currentEntryIndex: 0 };
+    const { screen } = mount();
+    screen.unmount();
+    // nowPlayingProgress saves the player's place under this key.
+    const track = { id: "2:t2", album: "My pothi" };
+    expect(nowPlayingFor(track).progressKeyFor(track)).toBe("pothi-p1");
+  });
+
+  it("is forgotten once the run has played out, but kept when the player is closed", () => {
+    mockState = { ...mockState, isAudio: true };
+    mockPlayer = { ...mockPlayer, isActive: true, currentEntryIndex: 0 };
+    const finished = mount();
+    mockPlayer = { ...mockPlayer, isActive: false, currentEntryIndex: null };
+    finished.rerender();
+    expect(mockDispatch).toHaveBeenCalledWith({
+      type: "CLEAR_AUDIO_PROGRESS",
+      payload: { baniId: "pothi-p1" },
+    });
+
+    mockDispatch.mockClear();
+    mockPlayer = { ...mockPlayer, isActive: true, currentEntryIndex: 0 };
+    const closed = mount();
+    act(() => closed.screen.getByTestId("pothi-player").props.onClose());
+    mockPlayer = { ...mockPlayer, isActive: false, currentEntryIndex: null };
+    closed.rerender();
+    expect(mockDispatch).toHaveBeenCalledWith(savedAt(0));
+    expect(mockDispatch).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "CLEAR_AUDIO_PROGRESS" })
+    );
+  });
+
+  it("lets the notification open this pothi while its audio is queued, until closed", () => {
+    mockState = { ...mockState, isAudio: true };
+    mockPlayer = { ...mockPlayer, isActive: true, currentEntryIndex: 0 };
+    const { screen } = mount();
+    const owner = nowPlayingFor({ id: "4:t4", album: "My pothi" });
+    expect(owner.screen).toEqual({ kind: "pothi", pothi });
+    expect(nowPlayingFor({ id: "77:t", album: "My pothi" })).toBeNull();
+    act(() => screen.getByTestId("pothi-player").props.onClose());
+    expect(nowPlayingFor({ id: "4:t4", album: "My pothi" })).toBeNull();
   });
 });
