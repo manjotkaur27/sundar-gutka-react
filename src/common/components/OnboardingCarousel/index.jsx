@@ -249,10 +249,7 @@ const OnboardingCarousel = () => {
                 }}
               >
                 <CustomText
-                  style={[
-                    styles.langItemText,
-                    language === key && styles.langItemTextActive,
-                  ]}
+                  style={[styles.langItemText, language === key && styles.langItemTextActive]}
                 >
                   {title}
                 </CustomText>

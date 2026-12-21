@@ -180,7 +180,10 @@ describe("the bani player's audio rules", () => {
     mockPlayer.progress = { position: 33 };
     const { navigation, screen } = mount();
     act(() => navigation.fire("blur"));
-    const saved = { type: "SET_AUDIO_PROGRESS", payload: { baniId: "pothi-p1", trackId: "4:t4", position: 33 } };
+    const saved = {
+      type: "SET_AUDIO_PROGRESS",
+      payload: { baniId: "pothi-p1", trackId: "4:t4", position: 33 },
+    };
     expect(mockDispatch).toHaveBeenCalledWith(saved);
     mockDispatch.mockClear();
     screen.unmount();

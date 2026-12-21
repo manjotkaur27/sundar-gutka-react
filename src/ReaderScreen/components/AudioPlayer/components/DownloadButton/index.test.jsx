@@ -163,9 +163,7 @@ describe("one button for a pothi's audio", () => {
     expect(actionsOf("RETRY_DOWNLOAD")).toEqual([
       { type: "RETRY_DOWNLOAD", trackKey: "a/japji.m4a" },
     ]);
-    expect(actionsOf("ENQUEUE_DOWNLOAD").map((a) => a.payload.trackKey)).toEqual([
-      "b/rehras.m4a",
-    ]);
+    expect(actionsOf("ENQUEUE_DOWNLOAD").map((a) => a.payload.trackKey)).toEqual(["b/rehras.m4a"]);
   });
 
   it("says the phone is full instead of retrying into it", async () => {

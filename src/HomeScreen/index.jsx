@@ -78,7 +78,6 @@ const HomeScreen = React.memo(({ navigation }) => {
     return () => task.cancel();
   }, [isStatistics]);
 
-
   // The app UI (Home/Bookmarks lists, Reader header/title) is fixed to Baloo
   // Paaji — there is no longer a Font Face setting. The only font control left
   // ("Bani Font") drives just the Reader scripture text via `baniFontFace`.
