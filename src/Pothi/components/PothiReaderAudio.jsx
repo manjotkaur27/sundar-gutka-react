@@ -145,8 +145,7 @@ const PothiReaderAudio = ({
     if (!player.isActive) return;
     const ids = new Set(baniIds.map(String));
     setNowPlaying(nowPlayingKey, {
-      matches: (track) =>
-        track.album === pothi.title && ids.has(String(track.id).split(":")[0]),
+      matches: (track) => track.album === pothi.title && ids.has(String(track.id).split(":")[0]),
       screen: { kind: "pothi", pothi },
       progressKeyFor: () => progressKey,
     });
