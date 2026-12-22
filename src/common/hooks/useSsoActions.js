@@ -11,9 +11,10 @@ import {
   switchAnalyticsAccount,
   writeLastAccount,
 } from "../sso/accountScope";
+import { getAccessToken } from "../sso/appTokens";
 import { requestAccountDeletion } from "../sso/deleteAccount";
 import { startLogin, startLogout } from "../sso/khalisSso";
-import { clearToken, readToken } from "../sso/tokenStore";
+import { clearToken } from "../sso/tokenStore";
 import { showErrorToast, showInfoToast } from "../toast";
 import withDeadline from "../withDeadline";
 
@@ -84,8 +85,9 @@ const useSsoActions = ({ entryPoint = "unknown" } = {}) => {
           await withDeadline(syncAll(), SIGN_OUT_FLUSH_MS, false);
 
           // Read before clearing: /logout/all needs the token to end the IdP
-          // session. startLogout clears local storage itself.
-          const token = await readToken();
+          // session, so one that has lapsed is renewed first. startLogout clears
+          // local storage itself.
+          const token = await getAccessToken();
           const { remote } = await startLogout(token);
           // `remote` says whether the IdP session ended too, or only this device's.
           trackSsoEvent("sign_out", { remote, entry_point: entryPoint });

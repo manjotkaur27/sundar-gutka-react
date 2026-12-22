@@ -1,4 +1,4 @@
-import { readToken } from "@common/sso/tokenStore";
+import { getAccessToken } from "@common/sso/appTokens";
 import { isNetworkFailure, logError, logMessage } from "@common";
 
 // One authenticated request to the Khalis users API, with a timeout and a
@@ -61,7 +61,7 @@ export const request = async (url, { method = "GET", body, token } = {}) => {
 
 /** The same, with the SSO bearer token; `401 signed-out` when there is none. */
 export const authedRequest = async (url, options = {}) => {
-  const token = await readToken();
+  const token = await getAccessToken();
   if (!token) return { ok: false, status: 401, error: "signed-out" };
   return request(url, { ...options, token });
 };

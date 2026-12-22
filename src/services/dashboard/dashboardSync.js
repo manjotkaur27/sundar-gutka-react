@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { baniItems, defaultPothi } from "@common/pothi/model";
 import { to24h } from "@common/reminders/time";
 import { constant, actions, logError } from "@common";
-import { readToken } from "../../common/sso/tokenStore";
+import { getAccessToken } from "../../common/sso/appTokens";
 import {
   getOrCreateSummary,
   getDailyActivity,
@@ -40,7 +40,7 @@ const syncUrl = () =>
   constant.DASHBOARD_SYNC_API_URL || `${constant.DASHBOARD_API_BASE_URL || ""}/dashboard/cache`;
 
 const fetchLatest = async () => {
-  const token = await readToken();
+  const token = await getAccessToken();
   if (!token) return { unauthorized: true };
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 8000);
@@ -251,7 +251,7 @@ const localDateKey = (d = new Date()) =>
  * chance: those months stayed blank on that install for good.
  */
 export const getDashboardState = async (monthKey) => {
-  const token = await readToken();
+  const token = await getAccessToken();
   if (!token) return { status: "unauthorized" };
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 8000);
@@ -689,7 +689,7 @@ const activityUrl = () =>
  */
 export const pushDailyActivity = async (body) => {
   if (!body?.days?.length) return { ok: true, skipped: true };
-  const token = await readToken();
+  const token = await getAccessToken();
   if (!token) return { ok: false, unauthorized: true, status: 401 };
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 8000);
@@ -717,7 +717,7 @@ export const pushDailyActivity = async (body) => {
 // no usable session: this runs on every backgrounding, and a lapsed token would
 // otherwise log an error each time.
 export const pushDashboardCache = async (body) => {
-  const token = await readToken();
+  const token = await getAccessToken();
   if (!token) return { ok: false, unauthorized: true };
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 8000);

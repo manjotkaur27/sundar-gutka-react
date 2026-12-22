@@ -10,6 +10,7 @@ import { actions } from "@common";
 import { useAudioSyncScroll } from "../../ReaderScreen/components/AudioPlayer/hooks";
 import requestBaniAudio from "../../ReaderScreen/components/AudioPlayer/utils/requestBaniAudio";
 import { buildPothiPlaylist, queueIdFor, resumePointFor } from "../audio/pothiPlaylist";
+import { clearQueuedPothi, openPothiReader, setQueuedPothi } from "../audio/queuedPothi";
 import usePothiDownloads from "../audio/usePothiDownloads";
 import usePothiPlayer from "../audio/usePothiPlayer";
 import usePothiBanis from "../hooks/usePothiBanis";
@@ -90,6 +91,7 @@ const PothiReaderAudio = ({
   );
   const player = usePothiPlayer({
     entries,
+    pothiId: pothi.id,
     titleFor: notificationTitleFor,
     albumTitle: pothi.title,
     enabled: showAudio,
@@ -143,13 +145,14 @@ const PothiReaderAudio = ({
   const nowPlayingKey = `pothi-${pothi.id}`;
   useEffect(() => {
     if (!player.isActive) return;
-    const ids = new Set(baniIds.map(String));
     setNowPlaying(nowPlayingKey, {
-      matches: (track) => track.album === pothi.title && ids.has(String(track.id).split(":")[0]),
+      // Every track carries its pothi, so a bani added after this screen
+      // closed is still the pothi's.
+      matches: (track) => track.pothiId === pothi.id,
       screen: { kind: "pothi", pothi },
       progressKeyFor: () => progressKey,
     });
-  }, [player.isActive, nowPlayingKey, pothi, baniIds, progressKey]);
+  }, [player.isActive, nowPlayingKey, pothi, progressKey]);
 
   // Where the audio is, saved for Play to take up — read through refs so the
   // savers below stay put while it plays.
@@ -160,16 +163,28 @@ const PothiReaderAudio = ({
   const saveProgress = useCallback(() => {
     const { currentEntryIndex, progress } = playerRef.current;
     const entry = currentEntryIndex != null ? entriesRef.current[currentEntryIndex] : null;
-    if (!entry?.track) return;
+    if (!entry) return;
     dispatch(
       actions.setAudioProgress(progressKey, queueIdFor(entry), Number(progress?.position) || 0)
     );
   }, [dispatch, progressKey]);
 
-  // The run played out (to the pothi's end, or to a bani without audio, which
-  // Play carries on after): nothing is left to take up. Closing is not that.
   const closingRef = useRef(false);
   const wasActiveRef = useRef(false);
+
+  // While this screen is open its player keeps the queue in step with the
+  // pothi; once it closes with the audio playing on, the app-wide keeper does.
+  // Runs before the effect below updates `wasActiveRef`, so it reads the last
+  // render's value: the queue counts as gone only once this screen's player
+  // had it — before it takes up a queue left playing, that is still the pothi's.
+  useEffect(() => openPothiReader(pothi.id), [pothi.id]);
+  useEffect(() => {
+    if (player.isActive) setQueuedPothi(pothi.id, pothi.title);
+    else if (wasActiveRef.current) clearQueuedPothi(pothi.id);
+  }, [player.isActive, pothi.id, pothi.title]);
+
+  // The pothi played out to its end: nothing is left to take up. Closing is not
+  // that.
   useEffect(() => {
     if (wasActiveRef.current && !player.isActive && !closingRef.current) {
       dispatch(actions.clearAudioProgress(progressKey));
@@ -233,21 +248,15 @@ const PothiReaderAudio = ({
     jumpToPothiBani(webViewRef, player.currentEntryIndex, "instant");
   }, [opensWithPlayer, pageLoadTick, player.currentEntryIndex, webViewRef]);
 
-  // Audio stopped at a bani with no recording: take the reader to it — the
-  // player says to read it, and Play carries on after it.
-  useEffect(() => {
-    if (player.stoppedAt != null) jumpToPothiBani(webViewRef, player.stoppedAt, "instant");
-  }, [player.stoppedAt, webViewRef]);
-
   const requestStoppedAudio = useCallback(() => {
-    const index = player.stoppedAt;
+    const index = player.noAudioAt;
     if (index == null) return;
     requestBaniAudio({
       title: baniName(banis[index]),
       baniID: baniIds[index],
       baniLength,
     });
-  }, [player.stoppedAt, banis, baniIds, baniLength]);
+  }, [player.noAudioAt, banis, baniIds, baniLength]);
 
   const closePlayer = useCallback(() => {
     saveProgress();
@@ -271,7 +280,6 @@ const PothiReaderAudio = ({
         downloads={downloads}
         title={pothi.title}
         player={player}
-        stoppedAt={player.stoppedAt}
         onRequestAudio={requestStoppedAudio}
         onClose={closePlayer}
         setRate={setRate}

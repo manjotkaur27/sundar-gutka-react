@@ -7,6 +7,7 @@ import TrackPlayer, {
   Event,
 } from "react-native-track-player";
 import { useSelector } from "react-redux";
+import { localCopyFor, runExclusive } from "@common/localAudioSwap";
 import {
   addTrack,
   playTrack,
@@ -22,7 +23,6 @@ import { logError, logMessage, logNetworkError, useNetwork } from "@common";
 import {
   downloadAudioOnly,
   getFullPrefetchTrackPath,
-  getFullLocalTrackPath,
   touchPrefetchTrack,
   prunePrefetchCache,
 } from "../../utils/audioDownloader";
@@ -209,8 +209,13 @@ const useTrackPlayer = () => {
     const rec = recoveryRef.current;
     if (!rec.active || !rec.track) return;
     try {
+      // A stream that finished downloading comes back from its file, so it
+      // plays on even while the network is still gone.
+      const localPath = await localCopyFor(rec.track);
       await TrackPlayer.reset();
-      await addTrack(rec.track);
+      await addTrack(
+        localPath ? { ...rec.track, url: formatUrlForTrackPlayer(localPath) } : rec.track
+      );
       await TrackPlayer.seekTo(rec.position);
       await playTrack();
       logMessage("Playback recovered after connection error");
@@ -437,32 +442,8 @@ const useTrackPlayer = () => {
           // If the full downloaded file or the background-prefetch file already
           // exists on disk, silently swap to it and seek locally instead.
           if (activeTrack?.url && !isLocalFile(activeTrack.url)) {
-            const remoteUrl = activeTrack.url;
-
-            // Priority 1: user-explicitly-downloaded copy (permanent, full quality)
-            const fullDownloadedPath = getFullLocalTrackPath(remoteUrl);
-            // Priority 2: background prefetch copy (temporary LRU cache)
-            const prefetchPath = getFullPrefetchTrackPath(remoteUrl);
-            const expectedBytes = (activeTrack.trackSizeMB || 0) * 1024 * 1024;
-
-            let localPath = null;
-            try {
-              if (await exists(fullDownloadedPath)) {
-                const fileStat = await stat(fullDownloadedPath);
-                if (expectedBytes <= 0 || Number(fileStat.size) >= expectedBytes * 0.9) {
-                  localPath = fullDownloadedPath;
-                }
-              }
-              if (!localPath && (await exists(prefetchPath))) {
-                const fileStat = await stat(prefetchPath);
-                if (expectedBytes <= 0 || Number(fileStat.size) >= expectedBytes * 0.9) {
-                  localPath = prefetchPath;
-                  await touchPrefetchTrack(remoteUrl).catch(() => {});
-                }
-              }
-            } catch (_) {
-              // exists/stat failure is non-fatal; fall through to plain remote seek.
-            }
+            // The download first, then the background prefetch copy.
+            const localPath = await localCopyFor(activeTrack);
 
             if (localPath) {
               try {
@@ -484,15 +465,19 @@ const useTrackPlayer = () => {
                     : Math.max(0, targetPosition);
 
                 // Reload with local file — this is fast (disk I/O, no network).
-                await TrackPlayer.reset();
-                await addTrack({
-                  ...activeTrack,
-                  url: formatUrlForTrackPlayer(localPath),
+                // In turn with the app-wide move onto a download, so the two
+                // never reload the same stream at once.
+                await runExclusive(async () => {
+                  await TrackPlayer.reset();
+                  await addTrack({
+                    ...activeTrack,
+                    url: formatUrlForTrackPlayer(localPath),
+                  });
+                  await TrackPlayer.seekTo(safePosition);
+                  if (wasPlaying) {
+                    await playTrack();
+                  }
                 });
-                await TrackPlayer.seekTo(safePosition);
-                if (wasPlaying) {
-                  await playTrack();
-                }
                 // Update the ref so subsequent operations know the track is local.
                 currentTrackIdRef.current = activeTrack.id;
                 return;

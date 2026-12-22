@@ -235,7 +235,10 @@ jest.mock("react-native-keychain", () => ({
   setGenericPassword: jest.fn(() => Promise.resolve(false)),
   getGenericPassword: jest.fn(() => Promise.resolve(false)),
   resetGenericPassword: jest.fn(() => Promise.resolve(true)),
-  ACCESSIBLE: { AFTER_FIRST_UNLOCK: "AccessibleAfterFirstUnlock" },
+  ACCESSIBLE: {
+    AFTER_FIRST_UNLOCK: "AccessibleAfterFirstUnlock",
+    AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: "AccessibleAfterFirstUnlockThisDeviceOnly",
+  },
 }));
 
 jest.mock("react-native-safe-area-context", () => {

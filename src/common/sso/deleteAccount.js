@@ -15,7 +15,7 @@
 
 import { isNetworkFailure, logError, logMessage } from "@common";
 import constant from "../constant";
-import { readToken } from "./tokenStore";
+import { getAccessToken } from "./appTokens";
 
 /** Matches the SP calls in services/khalisRequest — long enough for a cold IdP. */
 const TIMEOUT_MS = 15000;
@@ -40,7 +40,7 @@ export const deleteAccountUrl = () =>
  * destroy the user's history while their account carried on existing.
  */
 export const requestAccountDeletion = async () => {
-  const token = await readToken();
+  const token = await getAccessToken();
   // Not an error: there is no session to delete, so there is nothing to report
   // and nothing to retry.
   if (!token) return { ok: false, reason: "session" };

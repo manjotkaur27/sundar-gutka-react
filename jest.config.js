@@ -11,6 +11,8 @@ module.exports = {
   setupFilesAfterEnv: ["<rootDir>/src/setupTests.js"],
   transform: {
     "^.+\\.(js|jsx|ts|tsx)$": "babel-jest",
+    // Sounds are assets, as images are in the react-native preset.
+    "^.+\\.mp3$": "<rootDir>/node_modules/react-native/jest/assetFileTransformer.js",
   },
   transformIgnorePatterns: [
     "node_modules/(?!(react-native" +

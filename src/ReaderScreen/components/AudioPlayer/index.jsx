@@ -5,6 +5,7 @@ import { useIsFocused, useNavigation } from "@react-navigation/native";
 import PropTypes from "prop-types";
 import { toggleAudio, setDefaultAudio, setAudioProgress } from "@common/actions";
 import useListeningSession from "@common/hooks/useListeningSession";
+import { onLocalSwap } from "@common/localAudioSwap";
 import { showErrorToast } from "@common/toast";
 import { handlePlayerError } from "@common/TrackPlayerUtils";
 import { STRINGS, constant, trackBaniOpen, trackBaniListenCompletion } from "@common";
@@ -95,6 +96,16 @@ const AudioPlayer = ({
     webViewRef,
     showTrackModal ? null : currentPlaying?.lyricsUrl,
     seekSyncRequest
+  );
+  // This bani's file played in place of its stream (see localAudioSwap) is told
+  // to sync scroll as a seek, so the highlight holds its line through the reload.
+  useEffect(
+    () =>
+      onLocalSwap(({ track, position }) => {
+        if (currentPlaying?.id == null || String(track.id) !== String(currentPlaying.id)) return;
+        setSeekSyncRequest({ position, ts: Date.now() });
+      }),
+    [currentPlaying?.id]
   );
   useListeningSession({
     baniId: baniID,

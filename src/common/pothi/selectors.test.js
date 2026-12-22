@@ -7,7 +7,14 @@ import {
   SOURCE,
   togglePin,
 } from "./model";
-import { BUNDLED_SOURCE, folderTabRows, resolveBanis, systemPothis, userPothis } from "./selectors";
+import {
+  BUNDLED_SOURCE,
+  folderTabRows,
+  readerBanis,
+  resolveBanis,
+  systemPothis,
+  userPothis,
+} from "./selectors";
 
 // The Folders tab merges two sources that must stay distinguishable: the user's
 // own pothis, which they can rename/reorder/pin/delete, and Sundar Gutka's
@@ -102,5 +109,18 @@ describe("resolveBanis", () => {
   it("survives an empty list", () => {
     expect(resolveBanis([1], [])).toEqual([]);
     expect(resolveBanis([], baniList)).toEqual([]);
+  });
+});
+
+describe("readerBanis", () => {
+  it("gives the Reader each bani's id and both its names, in order", () => {
+    const rows = [
+      { id: 4, gurmukhi: "jwpu swihb", gurmukhiUni: "ਜਾਪੁ ਸਾਹਿਬ", folder: null },
+      { id: 2, gurmukhi: "jpujI swihb", gurmukhiUni: "ਜਪੁਜੀ ਸਾਹਿਬ" },
+    ];
+    expect(readerBanis(rows)).toEqual([
+      { id: 4, title: "jwpu swihb", titleUni: "ਜਾਪੁ ਸਾਹਿਬ" },
+      { id: 2, title: "jpujI swihb", titleUni: "ਜਪੁਜੀ ਸਾਹਿਬ" },
+    ]);
   });
 });

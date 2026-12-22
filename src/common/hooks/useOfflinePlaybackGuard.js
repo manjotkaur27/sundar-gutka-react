@@ -39,7 +39,9 @@ const useOfflinePlaybackGuard = () => {
       // Nothing playing, or a LOCAL download is playing → leave it alone. Local
       // files are file:// on iOS but a bare absolute path (/…) on Android, so we
       // must accept both — otherwise downloaded tracks get wrongly paused offline.
-      const isLocal = url.startsWith("file://") || url.startsWith("/");
+      // A clip bundled with the app (a pothi's ting) needs no network either; the
+      // player holds its url as an asset object rather than a string.
+      const isLocal = typeof url !== "string" || url.startsWith("file://") || url.startsWith("/");
       if (!activeTrack || isLocal) return;
       await pauseTrack().catch(() => {});
     }, OFFLINE_PAUSE_DELAY_MS);

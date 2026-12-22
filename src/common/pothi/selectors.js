@@ -104,3 +104,7 @@ export const resolveBanis = (baniIds, baniListData = []) => {
   });
   return baniIds.map((id) => byId.get(id)).filter(Boolean);
 };
+
+/** Resolved bani rows as the Reader takes a pothi's banis: `{ id, title, titleUni }`. */
+export const readerBanis = (rows) =>
+  rows.map((bani) => ({ id: bani.id, title: bani.gurmukhi, titleUni: bani.gurmukhiUni }));
