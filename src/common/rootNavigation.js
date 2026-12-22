@@ -96,13 +96,28 @@ const openBani = async ({ id, title }) => {
 // notification is tapped (Android only: iOS reports no URL for it).
 export const NOW_PLAYING_TAP_URL = "trackplayer://notification.click";
 
+// Whether the Reader in front is already on this screen (see nowPlaying).
+const isInFront = (screen) => {
+  const route = navigationRef.isReady() ? navigationRef.getCurrentRoute() : null;
+  if (route?.name !== constant.READER) return false;
+  const { id, pothi } = route.params?.params ?? {};
+  if (screen.kind === "pothi") return pothi != null && String(pothi.id) === String(screen.pothi.id);
+  return pothi == null && String(id) === String(screen.id);
+};
+
 /**
  * Opens the screen of the audio in the player — the bani, or the pothi played
  * whole — with its player showing. `resumeAudio` changes on every tap, so a
  * Reader already open with these params still sees it. Does nothing when the
  * player's track belongs to nothing this run of the app opened.
+ *
+ * @param {object} [options]
+ * @param {() => boolean} [options.unless] asked last, just before opening:
+ *   true leaves the app where it is.
+ * @param {boolean} [options.leaveIfInFront] do nothing when that screen is
+ *   already the one showing, so its player is not brought up again.
  */
-export const openNowPlaying = async () => {
+export const openNowPlaying = async ({ unless, leaveIfInFront = false } = {}) => {
   let track = null;
   try {
     track = await TrackPlayer.getActiveTrack();
@@ -114,8 +129,9 @@ export const openNowPlaying = async () => {
     logMessage("openNowPlaying: the player's track belongs to no open screen");
     return;
   }
-  const resumeAudio = Date.now();
   const { screen } = owner;
+  if (unless?.() || (leaveIfInFront && isInFront(screen))) return;
+  const resumeAudio = Date.now();
   if (screen.kind === "pothi") {
     navigateWhenReady(constant.READER, {
       // The key FolderScreen opens a pothi under, so an open pothi is brought
@@ -154,6 +170,11 @@ export const openOwnStoreListing = async () => {
   }
 };
 
+// How many notification taps have been reported, so that useNowPlayingTap can
+// tell a return to the app that a notification caused.
+let notificationTaps = 0;
+export const notificationTapCount = () => notificationTaps;
+
 /**
  * Where a tapped notification goes. Takes the notifee event detail (the
  * shape both the reminder scheduler and a push campaign arrive in) and acts
@@ -162,6 +183,7 @@ export const openOwnStoreListing = async () => {
  * A second report of a tap already acted on is dropped.
  */
 export const navigateTo = async (incoming) => {
+  notificationTaps += 1;
   if (isRepeatTap(incoming?.notification?.id)) {
     logMessage("navigateTo: the same tap reported again");
     return;
