@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { exists } from "react-native-fs";
 import TrackPlayer, {
   Event,
   State,
@@ -7,16 +6,19 @@ import TrackPlayer, {
   useProgress,
 } from "react-native-track-player";
 import { useSelector } from "react-redux";
+import { onLocalSwap } from "@common/localAudioSwap";
 import { TrackPlayerSetup, getTrackPlayerState, handlePlayerError } from "@common/TrackPlayerUtils";
 import { shownDuration } from "../../ReaderScreen/components/AudioPlayer/utils/trackDuration";
-import { formatUrlForTrackPlayer } from "../../ReaderScreen/components/AudioPlayer/utils/urlHelper";
+import { locateOnTimeline, pothiTimeline, queueIdFor } from "./pothiPlaylist";
 import {
-  audioRunFrom,
-  locateOnTimeline,
-  missingAfterRun,
-  queueIdFor,
-  runTimeline,
-} from "./pothiPlaylist";
+  NO_AUDIO_CLIP_SEC,
+  applyPothiChanges,
+  readPothiQueue,
+  runQueueOp,
+  sameSlots,
+  slotOf,
+  toPlayerTrack,
+} from "./pothiQueue";
 
 // Seconds kept clear of a track's end when seeking forward, so a skip never
 // lands past the last frame (which some decoders report as an error rather than
@@ -40,21 +42,63 @@ const BUFFER_WATCHDOG_MS = 5000;
 const SEEK_ARRIVED_SEC = 1.2;
 const SEEK_SETTLE_MS = 2200;
 
-const sameRunTracks = (entries, run, queued) =>
-  run.length === queued.length && run.every((i, n) => entries[i]?.track?.id === queued[n]);
+// How long a seek into another bani waits for the player to have that bani's
+// file length, checking this often: a file on the phone has it within a tenth
+// of a second, a stream once its start has loaded.
+const FILE_LENGTH_WAIT_MS = 10000;
+const FILE_LENGTH_POLL_MS = 100;
 
-const sameIndexes = (a, b) => a.length === b.length && a.every((value, n) => value === b[n]);
+// How far the player's length may differ from the catalogue's and still be
+// taken as the file's, rather than a length left from the bani before.
+const FILE_LENGTH_TOLERANCE = 0.1;
+
+const wait = (ms) =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+/**
+ * A seek into a bani other than the one playing is placed by the catalogue's
+ * length, which can run past the file's own: dragged to the end, it lands at or
+ * past the file's last frame, where Android's player reports playing and never
+ * reaches the end (a catalogue length 0.4 s longer than its file did this). So
+ * once the player has the file's length, a seek that landed in its last stretch
+ * is pulled back to `END_GUARD_SEC` short of the end — the single-bani player's
+ * rule — and plays out from there.
+ *
+ * @param {number} offset where the seek put the bani.
+ * @param {number} catalogueSec the bani's catalogue length.
+ * @param {() => boolean} isCurrent false once another seek or bani has taken over.
+ * @returns {Promise<boolean>} whether it pulled the seek back.
+ */
+const keepClearOfFileEnd = async (offset, catalogueSec, isCurrent) => {
+  /* eslint-disable no-await-in-loop -- polls the player until it has the file's length */
+  for (let waited = 0; waited <= FILE_LENGTH_WAIT_MS; waited += FILE_LENGTH_POLL_MS) {
+    if (!isCurrent()) return false;
+    const length = Number((await TrackPlayer.getProgress())?.duration) || 0;
+    if (length > 0 && Math.abs(length - catalogueSec) <= catalogueSec * FILE_LENGTH_TOLERANCE) {
+      const last = Math.max(0, length - END_GUARD_SEC);
+      if (offset <= last || !isCurrent()) return false;
+      await TrackPlayer.seekTo(last);
+      return true;
+    }
+    await wait(FILE_LENGTH_POLL_MS);
+  }
+  /* eslint-enable no-await-in-loop */
+  return false;
+};
 
 /**
  * Continuous playback for a pothi.
  *
- * Every bani of a run (see `audioRunFrom`) goes into the player's OWN queue in
- * one go, rather than one track at a time from JavaScript. The player then
- * moves to the next bani natively, which keeps working with the screen locked
- * — Android suspends JavaScript timers in the background, so a JS-driven
- * "track ended, load the next" would stall there — and the lock-screen next /
- * previous buttons, already wired to skipToNext / skipToPrevious in
- * TrackPlayerService, step through the banis.
+ * Every bani of the pothi goes into the player's OWN queue in one go, in the
+ * pothi's order — a bani without a recording as its ting — rather than one
+ * track at a time from JavaScript. The player then moves to the next bani
+ * natively, which keeps working with the screen locked — Android suspends
+ * JavaScript timers in the background, so a JS-driven "track ended, load the
+ * next" would stall there — and the lock-screen next / previous buttons,
+ * already wired to skipToNext / skipToPrevious in TrackPlayerService, step
+ * through the banis.
  *
  * The single-bani player's hook (useTrackPlayer) is deliberately not reused: its
  * fast-seek and reconnect paths reset the player and add ONE track back, which
@@ -64,49 +108,48 @@ const sameIndexes = (a, b) => a.length === b.length && a.every((value, n) => val
  * @param {Array} p.entries `buildPothiPlaylist` output.
  * @param {(baniId: number) => string} p.titleFor the bani's name for the
  *   notification and lock screen.
+ * @param {string} p.pothiId the pothi, carried on its tracks.
  * @param {string} p.albumTitle the pothi's name, shown under it there.
  * @param {boolean} p.enabled whether audio is on for the screen; a stall is
  *   only resumed while it is.
- * @param {{ fromEntry: number, atEntry: number, position: number }|null}
- *   [p.resumePoint] where this pothi's audio was left: Play takes it up there,
- *   in the run that starts at `fromEntry`, rather than at the first bani.
+ * @param {{ atEntry: number, position: number }|null} [p.resumePoint] where
+ *   this pothi's audio was left: Play takes it up there rather than at the
+ *   first bani.
  */
-const usePothiPlayer = ({ entries, titleFor, albumTitle, enabled, resumePoint = null }) => {
+const usePothiPlayer = ({
+  entries,
+  pothiId,
+  titleFor,
+  albumTitle,
+  enabled,
+  resumePoint = null,
+}) => {
   const playbackState = usePlaybackState();
   const progress = useProgress(250);
   const speed = useSelector((state) => state.audioPlaybackSpeed) || 1;
 
-  // Entry indexes in the queue, the queue position playing, and the bani
-  // without audio a finished run stopped at.
-  const [run, setRun] = useState([]);
+  // Each queue position's slot, and the queue position playing.
+  const [slots, setSlots] = useState([]);
   const [queueIndex, setQueueIndex] = useState(null);
-  const [stoppedAt, setStoppedAt] = useState(null);
 
   const entriesRef = useRef(entries);
   entriesRef.current = entries;
   // Set together with the state, as well as on render, so a queue change or a
   // seek made straight after another sees what the first one left.
-  const runRef = useRef(run);
-  runRef.current = run;
+  const slotsRef = useRef(slots);
+  slotsRef.current = slots;
   const queueIndexRef = useRef(queueIndex);
   queueIndexRef.current = queueIndex;
-  const progressRef = useRef(progress);
-  progressRef.current = progress;
-  // Track ids as they were queued, to notice a Sevadar or length change.
-  const queuedIdsRef = useRef([]);
   // Set while this hook resets the player, so the queue-ended event that a
-  // reset can raise is not mistaken for the run finishing.
+  // reset can raise is not mistaken for the pothi finishing.
   const resettingRef = useRef(false);
   // Whether the listener means the audio to be playing, so a buffer stall in
   // the middle of a bani resumes by itself and a pause does not.
   const wantsPlayRef = useRef(false);
   const playRequestedAtRef = useRef(0);
-  // Changes to the queue (a new run, a Sevadar swapped in, closing) run one at
-  // a time and in order, so two quick changes never interleave their steps.
-  const queueOpsRef = useRef(Promise.resolve());
 
-  // A seek on its way: the point on the run's clock it goes to, shown in place
-  // of the player's position until the player gets there.
+  // A seek on its way: the point on the bar it goes to, shown in place of the
+  // player's position until the player gets there.
   const [seekTarget, setSeekTarget] = useState(null);
   const seekTargetRef = useRef(null);
   const seekClearTimerRef = useRef(null);
@@ -115,6 +158,9 @@ const usePothiPlayer = ({ entries, titleFor, albumTitle, enabled, resumePoint = 
   const pendingSeekRef = useRef(null);
   const seekInFlightRef = useRef(false);
   const seekResumedAtRef = useRef(0);
+  // Counts the seeks made, so a check left from one stops once another is made,
+  // or the queue is cleared, or the screen closes.
+  const seekRunRef = useRef(0);
   // For sync scroll: the last seek, as seconds into its bani. `ts` tells one
   // seek from the next, even two to the same point.
   const [seekSync, setSeekSync] = useState(null);
@@ -122,8 +168,23 @@ const usePothiPlayer = ({ entries, titleFor, albumTitle, enabled, resumePoint = 
 
   // Only this pothi's queue counts: the player is app-wide, and a state left by
   // something else must not show as the pothi playing.
-  const isQueued = run.length > 0;
-  const isPlaying = isQueued && playbackState?.state === State.Playing;
+  const isQueued = slots.length > 0;
+
+  // The bani playing, found by what it is: while the pothi changes, the queue
+  // can for a moment hold its banis in their old places.
+  const playingSlot = queueIndex != null ? slots[queueIndex] : null;
+  const currentEntryIndex = useMemo(() => {
+    if (!playingSlot) return null;
+    const index = entries.findIndex((entry) => String(entry.baniId) === playingSlot.baniId);
+    return index < 0 ? null : index;
+  }, [entries, playingSlot]);
+  // The bani playing has no recording: its ting sounds, then the wait.
+  const onNoAudio = currentEntryIndex != null && !entries[currentEntryIndex].track;
+  const onNoAudioRef = useRef(onNoAudio);
+  onNoAudioRef.current = onNoAudio;
+
+  // The wait after a ting is not audio playing, so Play shows: a tap goes on.
+  const isPlaying = isQueued && !onNoAudio && playbackState?.state === State.Playing;
   const isBuffering =
     isQueued &&
     (playbackState?.state === State.Buffering || playbackState?.state === State.Loading);
@@ -162,10 +223,10 @@ const usePothiPlayer = ({ entries, titleFor, albumTitle, enabled, resumePoint = 
     return () => clearTimeout(timer);
   }, [enabled, isQueued, playbackState?.state]);
 
-  const showQueue = useCallback((nextRun, nextIndex) => {
-    runRef.current = nextRun;
+  const showQueue = useCallback((nextSlots, nextIndex) => {
+    slotsRef.current = nextSlots;
     queueIndexRef.current = nextIndex;
-    setRun(nextRun);
+    setSlots(nextSlots);
     setQueueIndex(nextIndex);
   }, []);
 
@@ -177,12 +238,18 @@ const usePothiPlayer = ({ entries, titleFor, albumTitle, enabled, resumePoint = 
 
   const clear = useCallback(() => {
     showQueue([], null);
-    queuedIdsRef.current = [];
     pendingSeekRef.current = null;
+    seekRunRef.current += 1;
     clearSeekTarget();
   }, [showQueue, clearSeekTarget]);
 
-  useEffect(() => () => clearTimeout(seekClearTimerRef.current), []);
+  useEffect(
+    () => () => {
+      clearTimeout(seekClearTimerRef.current);
+      seekRunRef.current += 1;
+    },
+    []
+  );
 
   const resetPlayer = useCallback(async () => {
     resettingRef.current = true;
@@ -193,11 +260,10 @@ const usePothiPlayer = ({ entries, titleFor, albumTitle, enabled, resumePoint = 
     }
   }, []);
 
-  const enqueue = useCallback((op) => {
-    const result = queueOpsRef.current.then(op);
-    queueOpsRef.current = result.catch(() => {});
-    return result;
-  }, []);
+  // Changes to the queue (the pothi queued, a Sevadar swapped in, closing) run
+  // one at a time and in order — with the keeper's too — so two quick changes
+  // never interleave steps.
+  const enqueue = runQueueOp;
 
   useEffect(() => {
     const subs = [
@@ -208,173 +274,147 @@ const usePothiPlayer = ({ entries, titleFor, albumTitle, enabled, resumePoint = 
         setQueueIndex(next);
       }),
       TrackPlayer.addEventListener(Event.PlaybackQueueEnded, ({ track, position }) => {
-        // Only the LAST bani played to its end finishes the run. `track` is null
-        // when the queue was empty, and a reset can raise this event too — even
-        // after `resettingRef` has cleared, since native events arrive late.
-        const queued = runRef.current;
+        // Only the queue's LAST item played to its end finishes the pothi.
+        // `track` is null when the queue was empty, and a reset can raise this
+        // event too — even after `resettingRef` has cleared, since native
+        // events arrive late.
+        const queued = slotsRef.current;
         if (resettingRef.current || track == null || queued.length === 0) return;
         if (track !== queued.length - 1) return;
-        const lastLength = Number(entriesRef.current[queued[track]]?.track?.trackLengthSec) || 0;
-        if (lastLength > 0 && Number(position) < lastLength - END_TOLERANCE_SEC) return;
-        setStoppedAt(missingAfterRun(entriesRef.current, queued));
+        const last = entriesRef.current.find(
+          (entry) => String(entry.baniId) === queued[track].baniId
+        );
+        const lastLength = Number(last?.track?.trackLengthSec) || 0;
+        if (last?.track && lastLength > 0 && Number(position) < lastLength - END_TOLERANCE_SEC) {
+          return;
+        }
         clear();
       }),
     ];
     return () => subs.forEach((sub) => sub.remove());
   }, [clear]);
 
-  const toPlayerTrack = useCallback(
-    async (entry) => {
-      const { baniId, track } = entry;
-      // A downloaded file plays offline and seeks instantly; one that has gone
-      // missing from disk falls back to the stream.
-      const hasLocal = track.localPath ? await exists(track.localPath).catch(() => false) : false;
-      const url = hasLocal ? track.localPath : track.audioUrl;
-      return {
-        id: queueIdFor(entry),
-        url: formatUrlForTrackPlayer(url),
-        title: titleFor(baniId),
-        artist: track.displayName,
-        album: albumTitle,
-        artwork: require("../../../images/sundar_gutka_icon.png"),
-        // RNTP reads `duration`, so the slider has a length before the file has.
-        duration: track.trackLengthSec,
-        ...(/\.m4a(\?|$)/i.test(url) ? { contentType: "audio/mp4" } : {}),
-      };
-    },
-    [titleFor, albumTitle]
+  // A bani's file played in place of its stream — by the swap below, or by the
+  // app-wide move onto downloads — is told to sync scroll as a seek, so the
+  // highlight holds its line through the reload.
+  useEffect(
+    () =>
+      onLocalSwap(({ track, position }) => {
+        if (slotsRef.current.length === 0) return;
+        const entry = entriesRef.current.find(
+          (candidate) => candidate?.track && queueIdFor(candidate) === track.id
+        );
+        if (!entry) return;
+        seekCountRef.current += 1;
+        setSeekSync({ ts: seekCountRef.current, position, bani: entry.baniId });
+      }),
+    []
+  );
+
+  const trackFor = useCallback(
+    (entry) => toPlayerTrack(entry, { pothiId, albumTitle, titleFor }),
+    [pothiId, albumTitle, titleFor]
   );
 
   /**
-   * Put a run in the player's queue, `position` seconds into its bani at queue
-   * position `at`. Returns whether it did.
+   * Put the whole pothi in the player's queue, `position` seconds into the bani
+   * at `at`. Returns whether it did.
    */
-  const loadRun = useCallback(
-    async (nextRun, { at = 0, position = 0, autoplay = true } = {}) => {
+  const loadPothi = useCallback(
+    async ({ at = 0, position = 0, autoplay = true } = {}) => {
       const list = entriesRef.current;
       try {
         await TrackPlayerSetup();
         if (!getTrackPlayerState().isInitialized) return false;
-        const tracks = await Promise.all(nextRun.map((i) => toPlayerTrack(list[i])));
+        const tracks = await Promise.all(list.map(trackFor));
         await resetPlayer();
         await TrackPlayer.add(tracks);
         if (at > 0) await TrackPlayer.skip(at, position);
         else if (position > 0) await TrackPlayer.seekTo(position);
-        queuedIdsRef.current = nextRun.map((i) => list[i].track.id);
-        showQueue(nextRun, at);
-        setStoppedAt(null);
+        showQueue(list.map(slotOf), at);
         await TrackPlayer.setRate(speed);
         if (autoplay) await requestPlay();
         return true;
       } catch (error) {
-        handlePlayerError("starting pothi playback", error, { reportMissing: true });
+        handlePlayerError("starting pothi playback", error, {
+          reportMissing: true,
+        });
         return false;
       }
     },
-    [toPlayerTrack, resetPlayer, showQueue, speed, requestPlay]
+    [trackFor, resetPlayer, showQueue, speed, requestPlay]
   );
 
   /**
-   * Play the run from the bani at `entryIndex` (or the first after it with
-   * audio): from its start, or `position` seconds into `atEntry` when that bani
-   * is in the run. Returns false when nothing from there on has a recording.
+   * Play the pothi from the bani at `entryIndex`, `position` seconds into it.
+   * Returns false when no bani of the pothi has a recording.
    */
   const startAt = useCallback(
-    (entryIndex, { atEntry = null, position = 0, autoplay = true } = {}) =>
+    (entryIndex, { position = 0, autoplay = true } = {}) =>
       enqueue(() => {
-        const nextRun = audioRunFrom(entriesRef.current, entryIndex);
-        if (nextRun.length === 0) return false;
-        const at = atEntry == null ? 0 : nextRun.indexOf(atEntry);
-        return loadRun(nextRun, {
-          at: Math.max(0, at),
-          position: at < 0 ? 0 : position,
+        const list = entriesRef.current;
+        if (!list.some((entry) => entry.track) || !list[entryIndex]) return false;
+        return loadPothi({
+          at: entryIndex,
+          position: list[entryIndex].track ? position : 0,
           autoplay,
         });
       }),
-    [enqueue, loadRun]
+    [enqueue, loadPothi]
   );
 
   /**
-   * A Sevadar chosen, or the bani length changed, while a run is queued: the
-   * queue holds the old files. Only the banis that changed are swapped, in
-   * place, so the run keeps every bani it had and the one playing plays on.
-   * When the one playing changed, or the run itself did (a length with no
-   * recording for one of its banis), the run is queued again from its first
-   * bani and picks up at the bani playing. Its position carries over only when
-   * its own recording did not change — a second into one Sevadar is not the
-   * same line in another.
+   * The pothi changed under its queue (see applyPothiChanges): the queue is
+   * put right around the bani playing, which plays on. It stops when the bani
+   * playing has been taken out of the pothi.
    */
   const syncQueue = useCallback(async () => {
-    const queued = runRef.current;
+    const old = slotsRef.current;
     const list = entriesRef.current;
-    if (queued.length === 0 || sameRunTracks(list, queued, queuedIdsRef.current)) return;
-    const resume = wantsPlayRef.current;
-    const playingAt = queueIndexRef.current ?? 0;
-    const playingEntry = queued[playingAt];
-    const oldIds = queuedIdsRef.current;
-    const changed = queued.map((i, n) => list[i]?.track?.id !== oldIds[n]);
-    const nextRun = audioRunFrom(list, queued[0]);
+    if (old.length === 0 || sameSlots(list, old)) return;
     try {
-      if (sameIndexes(nextRun, queued) && !changed[playingAt]) {
-        const ids = [...oldIds];
-        /* eslint-disable no-await-in-loop -- each swap shifts the queue; they run in order */
-        for (let n = 0; n < queued.length; n += 1) {
-          if (changed[n]) {
-            const track = await toPlayerTrack(list[queued[n]]);
-            // In before the old file, then the old file out: neither touches
-            // the bani playing, on either platform, and both indexes stay in
-            // range when the bani is the last.
-            await TrackPlayer.add(track, n);
-            await TrackPlayer.remove(n + 1);
-            ids[n] = list[queued[n]].track.id;
-          }
-        }
-        /* eslint-enable no-await-in-loop */
-        queuedIdsRef.current = ids;
-        const active = await TrackPlayer.getActiveTrackIndex();
-        if (Number.isInteger(active)) showQueue(queued, active);
-        return;
-      }
-      const keepsPlaying = nextRun.includes(playingEntry);
-      const fromRun = keepsPlaying ? nextRun : audioRunFrom(list, playingEntry);
-      if (fromRun.length === 0) {
+      const active = await TrackPlayer.getActiveTrackIndex();
+      if (!Number.isInteger(active) || !old[active]) return;
+      const result = await applyPothiChanges({ old, active, list, trackFor });
+      if (!result) {
         await resetPlayer();
-        setStoppedAt(list[playingEntry] && !list[playingEntry].track ? playingEntry : null);
         clear();
         return;
       }
-      const sameTrack = keepsPlaying && list[playingEntry].track.id === oldIds[playingAt];
-      await loadRun(fromRun, {
-        at: keepsPlaying ? fromRun.indexOf(playingEntry) : 0,
-        position: sameTrack ? Number(progressRef.current.position) || 0 : 0,
-        autoplay: resume,
-      });
+      showQueue(result.next, result.at);
     } catch (error) {
       handlePlayerError("updating pothi playback", error);
     }
-  }, [toPlayerTrack, showQueue, resetPlayer, clear, loadRun]);
+  }, [trackFor, resetPlayer, clear, showQueue]);
 
   useEffect(() => {
-    if (runRef.current.length === 0) return;
-    if (sameRunTracks(entries, runRef.current, queuedIdsRef.current)) return;
+    if (slotsRef.current.length === 0 || sameSlots(entries, slotsRef.current)) return;
     enqueue(syncQueue);
   }, [entries, enqueue, syncQueue]);
 
-  const currentEntryIndex = queueIndex != null && run.length > 0 ? run[queueIndex] ?? null : null;
   // The bani playing's length, judged as the single-bani player judges it.
   const duration = shownDuration(
     progress.duration,
     entries[currentEntryIndex]?.track?.trackLengthSec
   );
-  // The run on one clock, and where playback is on it.
+  // The whole pothi on its bar, and where playback is on it. Through a ting and
+  // its wait, the dot crosses that bani's slice.
   const timeline = useMemo(
-    () => runTimeline(entries, run, { index: currentEntryIndex, length: duration }),
-    [entries, run, currentEntryIndex, duration]
+    () => pothiTimeline(entries, { index: currentEntryIndex, length: duration }),
+    [entries, currentEntryIndex, duration]
   );
   const timelineRef = useRef(timeline);
   timelineRef.current = timeline;
-  const playingPart = queueIndex != null ? timeline.parts[queueIndex] : null;
-  const playerPosition = playingPart ? playingPart.start + (Number(progress.position) || 0) : 0;
+  const playingPart = currentEntryIndex != null ? timeline.parts[currentEntryIndex] : null;
+  let playerPosition = 0;
+  if (playingPart) {
+    const into = Number(progress.position) || 0;
+    playerPosition =
+      playingPart.start +
+      (playingPart.hasAudio
+        ? into
+        : (Math.min(into, NO_AUDIO_CLIP_SEC) / NO_AUDIO_CLIP_SEC) * playingPart.length);
+  }
   const playerPositionRef = useRef(playerPosition);
   playerPositionRef.current = playerPosition;
   const position = seekTarget ?? playerPosition;
@@ -386,64 +426,78 @@ const usePothiPlayer = ({ entries, titleFor, albumTitle, enabled, resumePoint = 
   }, [playerPosition, seekTarget, clearSeekTarget]);
 
   useEffect(() => {
-    if (run.length > 0) TrackPlayer.setRate(speed).catch(() => {});
-  }, [speed, run.length]);
+    if (slots.length > 0) TrackPlayer.setRate(speed).catch(() => {});
+  }, [speed, slots.length]);
 
   /**
-   * Take up this pothi's run when it is still the player's queue — the screen
-   * was closed and opened again — so it carries on where it was instead of
-   * starting over, the way the bani player keeps the track it finds loaded.
-   * Returns whether it did.
+   * Take up this pothi's queue when it is still the player's — the screen was
+   * closed and opened again — so it carries on where it was instead of starting
+   * over, the way the bani player keeps the track it finds loaded. Anything
+   * that changed while the screen was closed (a download finished, a Sevadar
+   * chosen, banis added or taken out) is then put right around the bani
+   * playing, which plays on. Returns whether it took the queue up.
    */
-  const adoptQueue = useCallback(async () => {
-    if (runRef.current.length > 0 || !getTrackPlayerState().isInitialized) return false;
-    try {
-      const [queue, active] = await Promise.all([
-        TrackPlayer.getQueue(),
-        TrackPlayer.getActiveTrackIndex(),
-      ]);
-      if (!queue?.length || !Number.isInteger(active) || queue[0].album !== albumTitle) {
-        return false;
-      }
-      const list = entriesRef.current;
-      const first = list.findIndex((entry) => entry.track && queueIdFor(entry) === queue[0].id);
-      if (first < 0) return false;
-      const candidate = audioRunFrom(list, first);
-      const matches =
-        candidate.length === queue.length &&
-        candidate.every((i, n) => queueIdFor(list[i]) === queue[n].id);
-      if (!matches) return false;
-      queuedIdsRef.current = candidate.map((i) => list[i].track.id);
-      showQueue(candidate, active);
-      setStoppedAt(null);
-      return true;
-    } catch (_) {
-      // the queue could not be read; the pothi starts afresh when played
-      return false;
+  const adoptQueue = useCallback(
+    () =>
+      enqueue(async () => {
+        if (slotsRef.current.length > 0 || !getTrackPlayerState().isInitialized) return false;
+        try {
+          const queued = await readPothiQueue(pothiId);
+          if (!queued) return false;
+          const inPothi = entriesRef.current.some(
+            (entry) => String(entry.baniId) === queued.slots[queued.active].baniId
+          );
+          if (!inPothi) return false;
+          showQueue(queued.slots, queued.active);
+          await syncQueue();
+          return true;
+        } catch (_) {
+          // the queue could not be read; the pothi starts afresh when played
+          return false;
+        }
+      }),
+    [pothiId, showQueue, enqueue, syncQueue]
+  );
+
+  // On from a ting's wait at once: to the next bani, or the pothi's end.
+  const goOn = useCallback(async () => {
+    const next = (queueIndexRef.current ?? 0) + 1;
+    if (next < slotsRef.current.length) {
+      await TrackPlayer.skip(next);
+      await requestPlay();
+      return;
     }
-  }, [albumTitle, showQueue]);
+    await enqueue(async () => {
+      await resetPlayer();
+      clear();
+    });
+  }, [requestPlay, enqueue, resetPlayer, clear]);
+
+  // Where Play starts a pothi not yet queued: where its audio was left, or its
+  // first bani — a bani without audio there sounds its ting first.
+  const startIndex = resumePoint && entries[resumePoint.atEntry] ? resumePoint.atEntry : 0;
 
   /**
-   * Carry on the queued run, or start one: where this pothi's audio was left
-   * when that is known; after a stop at a bani without audio, from the bani
-   * after it — or from the top, when none after it has.
+   * Carry on the queued pothi — from a ting's wait, on to the next bani — or
+   * start it: where its audio was left when that is known, else at its first
+   * bani.
    */
   const play = useCallback(async () => {
     try {
-      if (runRef.current.length > 0) {
-        await requestPlay();
+      if (slotsRef.current.length > 0) {
+        if (onNoAudioRef.current) await goOn();
+        else await requestPlay();
         return;
       }
-      if (stoppedAt == null && resumePoint) {
-        const { fromEntry, atEntry, position: offset } = resumePoint;
-        if (await startAt(fromEntry, { atEntry, position: offset })) return;
+      if (resumePoint) {
+        const { atEntry, position: offset } = resumePoint;
+        if (await startAt(atEntry, { position: offset })) return;
       }
-      const from = stoppedAt != null ? stoppedAt + 1 : 0;
-      if (!(await startAt(from)) && from > 0) await startAt(0);
+      await startAt(0);
     } catch (error) {
       handlePlayerError("playing pothi", error);
     }
-  }, [requestPlay, startAt, stoppedAt, resumePoint]);
+  }, [requestPlay, goOn, startAt, resumePoint]);
 
   const toggle = useCallback(async () => {
     if (!isPlaying) {
@@ -459,48 +513,69 @@ const usePothiPlayer = ({ entries, titleFor, albumTitle, enabled, resumePoint = 
   }, [isPlaying, play]);
 
   // Applies the seeks waiting, one at a time, always the latest. Within a bani
-  // it seeks; into another bani of the run it skips there with a start
-  // position. Android (and at times iOS) goes to Paused after a seek even mid
-  // play, as the bani player notes, so audio that was playing when the seeks
-  // began is played again once they land.
+  // it seeks; into another bani it skips there with a start position; onto a
+  // bani without audio, to its ting. Android (and at times iOS) goes to Paused
+  // after a seek even mid play, as the bani player notes, so audio that was
+  // playing when the seeks began is played again once they land.
   const runSeeks = useCallback(async () => {
     if (seekInFlightRef.current) return;
     seekInFlightRef.current = true;
     try {
       /* eslint-disable no-await-in-loop -- seeks are coalesced and applied one at a time on purpose */
       // Again for a seek asked for while the last one's play was on its way.
-      while (pendingSeekRef.current != null && runRef.current.length > 0) {
+      while (pendingSeekRef.current != null && slotsRef.current.length > 0) {
         // A seek straight after another counts as playing even if that one's
         // Paused has arrived before its play.
         const resume =
           wantsPlayRef.current || Date.now() - seekResumedAtRef.current < PLAY_REQUEST_GRACE_MS;
-        while (pendingSeekRef.current != null && runRef.current.length > 0) {
+        while (pendingSeekRef.current != null && slotsRef.current.length > 0) {
           const target = pendingSeekRef.current;
           pendingSeekRef.current = null;
           const clock = timelineRef.current;
           const at = locateOnTimeline(clock, target);
-          const part = at && clock.parts[at.queueIndex];
-          if (part) {
-            const max = part.length > END_GUARD_SEC ? part.length - END_GUARD_SEC : Infinity;
-            const offset = Math.min(at.offset, max);
-            seekCountRef.current += 1;
-            setSeekSync({
-              ts: seekCountRef.current,
-              position: offset,
-              bani: entriesRef.current[part.index]?.baniId ?? null,
-            });
-            if (at.queueIndex === queueIndexRef.current) {
-              await TrackPlayer.seekTo(offset);
-            } else {
-              await TrackPlayer.skip(at.queueIndex, offset);
+          const part = at && clock.parts[at.index];
+          const entry = part ? entriesRef.current[part.index] : null;
+          const queueAt = entry
+            ? slotsRef.current.findIndex((slot) => slot.baniId === String(entry.baniId))
+            : -1;
+          if (queueAt >= 0) {
+            let offset = 0;
+            if (part.hasAudio) {
+              const max = part.length > END_GUARD_SEC ? part.length - END_GUARD_SEC : Infinity;
+              offset = Math.min(at.offset, max);
+              seekCountRef.current += 1;
+              setSeekSync({
+                ts: seekCountRef.current,
+                position: offset,
+                bani: entry.baniId,
+              });
+            }
+            seekRunRef.current += 1;
+            if (queueAt !== queueIndexRef.current) {
+              await TrackPlayer.skip(queueAt, offset);
               // Set now rather than on the track-changed event, so the dot does
               // not place the new bani's position on the old bani's stretch.
-              queueIndexRef.current = at.queueIndex;
-              setQueueIndex(at.queueIndex);
+              queueIndexRef.current = queueAt;
+              setQueueIndex(queueAt);
+              const catalogueSec = Number(entry.track?.trackLengthSec) || 0;
+              if (part.hasAudio && offset > 0 && catalogueSec > 0) {
+                const run = seekRunRef.current;
+                keepClearOfFileEnd(
+                  offset,
+                  catalogueSec,
+                  () => seekRunRef.current === run && queueIndexRef.current === queueAt
+                )
+                  // A seek can leave the player paused (see above): audio that
+                  // was playing plays out its last stretch.
+                  .then((pulledBack) => (pulledBack && resume ? requestPlay() : null))
+                  .catch(() => {});
+              }
+            } else if (part.hasAudio) {
+              await TrackPlayer.seekTo(offset);
             }
           }
         }
-        if (resume && runRef.current.length > 0) {
+        if (resume && slotsRef.current.length > 0) {
           seekResumedAtRef.current = Date.now();
           await requestPlay();
         }
@@ -516,11 +591,11 @@ const usePothiPlayer = ({ entries, titleFor, albumTitle, enabled, resumePoint = 
     }
   }, [requestPlay, clearSeekTarget]);
 
-  /** Seek on the run's combined clock, kept within the run. */
+  /** Seek to a point on the pothi's bar, kept within it. */
   const seekTo = useCallback(
-    async (seconds) => {
-      if (runRef.current.length === 0) return;
-      const target = Math.min(Math.max(0, Number(seconds) || 0), timelineRef.current.total);
+    async (point) => {
+      if (slotsRef.current.length === 0) return;
+      const target = Math.min(Math.max(0, Number(point) || 0), timelineRef.current.total);
       pendingSeekRef.current = target;
       seekTargetRef.current = target;
       setSeekTarget(target);
@@ -529,16 +604,26 @@ const usePothiPlayer = ({ entries, titleFor, albumTitle, enabled, resumePoint = 
     [runSeeks]
   );
 
-  // From where the last seek is going, so taps in a row add up.
+  // From where the last seek is going, so taps in a row add up. From a bani
+  // without audio, the skip counts from the side of its slice it leaves by, so
+  // it moves out of the slice rather than landing in it again.
   const seekBy = useCallback(
-    (delta) => seekTo((seekTargetRef.current ?? playerPositionRef.current) + delta),
+    (delta) => {
+      const from = seekTargetRef.current ?? playerPositionRef.current;
+      const clock = timelineRef.current;
+      const at = locateOnTimeline(clock, from);
+      const part = at && clock.parts[at.index];
+      const base = part && !part.hasAudio ? part.start + (delta > 0 ? part.length : 0) : from;
+      return seekTo(base + delta);
+    },
     [seekTo]
   );
 
-  /** Jump to a bani: within the queued run when it is there, else a new run. */
+  /** Jump to a bani: within the queued pothi when it is queued, else from it. */
   const playEntry = useCallback(
     async (entryIndex) => {
-      const at = runRef.current.indexOf(entryIndex);
+      const baniId = String(entriesRef.current[entryIndex]?.baniId);
+      const at = slotsRef.current.findIndex((slot) => slot.baniId === baniId);
       if (at < 0) return startAt(entryIndex);
       try {
         await TrackPlayer.skip(at);
@@ -561,16 +646,16 @@ const usePothiPlayer = ({ entries, titleFor, albumTitle, enabled, resumePoint = 
           handlePlayerError("closing pothi playback", error);
         }
         clear();
-        setStoppedAt(null);
       }),
     [enqueue, resetPlayer, clear]
   );
 
   return useMemo(
     () => ({
-      run,
       currentEntryIndex,
-      stoppedAt,
+      startIndex,
+      // The bani without audio whose ting and wait are playing.
+      noAudioAt: onNoAudio ? currentEntryIndex : null,
       isActive: isQueued,
       isPlaying,
       isBuffering,
@@ -589,9 +674,9 @@ const usePothiPlayer = ({ entries, titleFor, albumTitle, enabled, resumePoint = 
     }),
     [
       isQueued,
-      run,
       currentEntryIndex,
-      stoppedAt,
+      startIndex,
+      onNoAudio,
       isPlaying,
       isBuffering,
       progress,

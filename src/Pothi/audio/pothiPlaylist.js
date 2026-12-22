@@ -5,6 +5,10 @@ import {
 import mapManifestItems from "../../ReaderScreen/components/AudioPlayer/utils/manifestTracks";
 import { selectTracksForBani } from "../../services/audioApi";
 
+// A bani without a recording is queued as a ting, then a few seconds'
+// silence before the next bani: its queue id ends in this.
+const NO_AUDIO_ID = "ting";
+
 // The audio side of a pothi, worked out from what the app already stores. No
 // network: the persisted audio catalogue says which recordings each bani has at
 // the chosen length (the same `selectTracksForBani` the single-bani player and
@@ -83,35 +87,32 @@ export const buildPothiPlaylist = ({
   });
 
 /**
- * The entries one press of Play goes through: the first bani from `startIndex`
- * on that has audio, and every bani straight after it that also has audio.
- * Playback stops at a bani without a recording, so the reader reads that one
- * themselves rather than having the audio jump past it.
+ * The id a bani has in the player's queue: its bani and recording, or for a
+ * bani without one, its bani and the ting that sounds for it. Either way the
+ * bani's id comes first, so a tap on the notification finds the pothi.
  */
-export const audioRunFrom = (entries, startIndex = 0) => {
-  let i = Math.max(0, startIndex);
-  while (i < entries.length && !entries[i].track) i += 1;
-  const run = [];
-  while (i < entries.length && entries[i].track) {
-    run.push(i);
-    i += 1;
-  }
-  return run;
-};
+export const queueIdFor = (entry) =>
+  `${entry.baniId}:${entry.track ? entry.track.id : NO_AUDIO_ID}`;
 
-/** The id a bani's recording has in the player's queue. */
-export const queueIdFor = (entry) => `${entry.baniId}:${entry.track.id}`;
+/** Whether a queue id is the ting of a bani without audio. */
+export const isNoAudioId = (id) => String(id ?? "").endsWith(`:${NO_AUDIO_ID}`);
 
 /**
  * Where to take up a pothi's audio from what was saved when it was left
- * (`{ trackId: queue id, position }`): that bani, that far in, in the run it
- * belongs to. A bani whose Sevadar has changed since starts from its top — a
- * second into one Sevadar is not the same line in another. Null when the bani
- * is no longer in the pothi or has no recording now.
+ * (`{ trackId: queue id, position }`): that bani, that far in. A bani whose
+ * Sevadar has changed since starts from its top — a second into one Sevadar is
+ * not the same line in another; a bani left during its ting starts with the
+ * ting. Null when the bani is no longer in the pothi, or a recording was left
+ * for one that has none now.
  */
 export const resumePointFor = (entries, saved) => {
   if (!saved?.trackId || !entries?.length) return null;
   const savedId = String(saved.trackId);
+  if (isNoAudioId(savedId)) {
+    const baniId = savedId.split(":")[0];
+    const atEntry = entries.findIndex((entry) => String(entry.baniId) === baniId);
+    return atEntry < 0 ? null : { atEntry, position: 0 };
+  }
   let atEntry = entries.findIndex((entry) => entry.track && queueIdFor(entry) === savedId);
   let position = Math.max(0, Number(saved.position) || 0);
   if (atEntry < 0) {
@@ -120,16 +121,7 @@ export const resumePointFor = (entries, saved) => {
     position = 0;
   }
   if (atEntry < 0) return null;
-  let fromEntry = atEntry;
-  while (fromEntry > 0 && entries[fromEntry - 1].track) fromEntry -= 1;
-  return { fromEntry, atEntry, position };
-};
-
-/** The bani without audio that a run stops at, or null when it ends the pothi. */
-export const missingAfterRun = (entries, run) => {
-  if (!run || run.length === 0) return null;
-  const next = run[run.length - 1] + 1;
-  return next < entries.length && !entries[next].track ? next : null;
+  return { atEntry, position };
 };
 
 const lengthOf = (entry) => {
@@ -145,34 +137,58 @@ export const pothiAudioSeconds = (entries) =>
 export const roundedMinutes = (seconds) =>
   seconds > 0 ? Math.max(1, Math.round(seconds / 60)) : 0;
 
+// The share of the pothi's audio a bani without any takes on the progress bar,
+// so it is wide enough to see and to drop the thumb on.
+export const NO_AUDIO_SHARE = 0.025;
+
 /**
- * Where each bani of a run sits on one combined clock: `parts` holds, per queue
- * position, the entry index, where it starts and how long it is. It drives the
- * elapsed / total line, the boundary marks on the progress bar and seeking
- * across banis. `playing` gives the playing bani's decoded length, which can
- * differ from the catalogue's by a second or two, so the dot reaches the mark
- * exactly as that bani ends.
+ * The whole pothi on its progress bar: `parts` holds every bani in the pothi's
+ * order — its entry index, where it starts on the bar and how long it is there,
+ * whether it has audio, and how much audio comes before it. A bani with audio
+ * takes its length; one without takes a slice of `NO_AUDIO_SHARE`, which the
+ * clock does not count: `audioTotal` is the audio alone, `total` the bar.
+ * `playing` gives the playing bani's decoded length, which can differ from the
+ * catalogue's by a second or two, so the dot reaches the mark exactly as that
+ * bani ends.
  */
-export const runTimeline = (entries, run, playing = null) => {
+export const pothiTimeline = (entries, playing = null) => {
+  const list = entries ?? [];
+  const audio = list.map((entry, index) => {
+    if (!entry.track) return null;
+    return playing?.index === index && playing.length > 0 ? playing.length : lengthOf(entry);
+  });
+  const audioTotal = audio.reduce((sum, length) => sum + (length ?? 0), 0);
+  const slice = audioTotal * NO_AUDIO_SHARE;
   let start = 0;
-  const parts = (run ?? []).map((index) => {
-    const length =
-      playing?.index === index && playing.length > 0 ? playing.length : lengthOf(entries[index]);
-    const part = { index, start, length };
-    start += length;
+  let clockStart = 0;
+  const parts = audio.map((length, index) => {
+    const part = { index, start, length: length ?? slice, hasAudio: length != null, clockStart };
+    start += part.length;
+    clockStart += length ?? 0;
     return part;
   });
-  return { parts, total: start };
+  return { parts, total: start, audioTotal };
 };
 
 /**
- * The queue position a point on a timeline's clock falls in, and how far into
- * that bani it is. The point is clamped to the timeline; null for an empty one.
+ * The bani a point on the bar falls in, by entry index, and how far into its
+ * stretch the point is. The point is clamped to the bar; null for an empty one.
  */
-export const locateOnTimeline = ({ parts, total }, seconds) => {
+export const locateOnTimeline = ({ parts, total }, point) => {
   if (!parts?.length) return null;
-  const at = Math.min(Math.max(0, Number(seconds) || 0), total);
-  let queueIndex = parts.length - 1;
-  while (queueIndex > 0 && at < parts[queueIndex].start) queueIndex -= 1;
-  return { queueIndex, offset: at - parts[queueIndex].start };
+  const at = Math.min(Math.max(0, Number(point) || 0), total);
+  let n = parts.length - 1;
+  while (n > 0 && at < parts[n].start) n -= 1;
+  return { index: parts[n].index, offset: at - parts[n].start };
+};
+
+/**
+ * Seconds of audio before a point on the bar, for the clock: a bani without
+ * audio adds none, wherever in its slice the point is.
+ */
+export const clockAt = (timeline, point) => {
+  const at = locateOnTimeline(timeline, point);
+  if (!at) return 0;
+  const part = timeline.parts[at.index];
+  return part.clockStart + (part.hasAudio ? at.offset : 0);
 };

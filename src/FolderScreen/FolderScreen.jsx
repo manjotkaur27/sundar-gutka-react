@@ -7,7 +7,7 @@ import useBaniTitle from "@common/hooks/useBaniTitle";
 import useTokens from "@common/hooks/useTokens";
 import { PlayIcon, PlusIcon, ReadIcon } from "@common/icons";
 import { baniItems, isDefaultPothi } from "@common/pothi/model";
-import { resolveBanis } from "@common/pothi/selectors";
+import { readerBanis, resolveBanis } from "@common/pothi/selectors";
 import {
   actions,
   BaniList,
@@ -228,11 +228,7 @@ const FolderScreen = ({ navigation, route }) => {
         pothi: {
           id: pothiId,
           title,
-          banis: rows.map((bani) => ({
-            id: bani.id,
-            title: bani.gurmukhi,
-            titleUni: bani.gurmukhiUni,
-          })),
+          banis: readerBanis(rows),
         },
       },
     });

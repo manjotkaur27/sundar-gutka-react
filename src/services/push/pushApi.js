@@ -1,4 +1,4 @@
-import { readToken } from "@common/sso/tokenStore";
+import { getAccessToken } from "@common/sso/appTokens";
 import { constant } from "@common";
 import { request } from "../khalisRequest";
 
@@ -18,7 +18,7 @@ import { request } from "../khalisRequest";
 const BASE = constant.PUSH_DEVICES_API_URL;
 
 export const registerPushDevice = async (body) => {
-  const token = await readToken();
+  const token = await getAccessToken();
   return request(BASE, { method: "PUT", body, token: token || undefined });
 };
 

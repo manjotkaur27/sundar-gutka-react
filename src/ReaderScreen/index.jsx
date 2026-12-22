@@ -18,6 +18,8 @@ import WebViewUnavailable from "@common/components/WebViewUnavailable";
 import { foldableTopSpace, useFoldableInsetTop } from "@common/deviceForm";
 import useReadingSession from "@common/hooks/useReadingSession";
 import { setNowPlaying } from "@common/nowPlaying";
+import { baniItems } from "@common/pothi/model";
+import { readerBanis, resolveBanis } from "@common/pothi/selectors";
 import { flushPersistedState } from "@common/store";
 import { useNavBarSurface } from "@common/systemBars";
 import { useWebViewAvailable } from "@common/webViewAvailability";
@@ -172,7 +174,39 @@ const Reader = ({ navigation, route }) => {
   // Read Pothi: every bani of a pothi on one page. `pothi` is
   // `{ id, title, banis }`, each bani `{ id, title, titleUni }`. Null when one
   // bani is being read. `autoplay` opens it with its audio playing.
-  const readingPothi = pothi && Array.isArray(pothi.banis) && pothi.banis.length > 0 ? pothi : null;
+  //
+  // A user pothi's banis are read live from the store, as its own screen reads
+  // them. The params are a snapshot from when the Reader was opened — reopened
+  // from the player's notification, from when its audio started — so a bani
+  // added or removed since would be missing, or still there, page and audio both.
+  const storedPothi = useSelector((state) =>
+    pothi ? (state.pothis?.folders ?? []).find((folder) => folder.id === pothi.id) : null
+  );
+  const baniList = useSelector((state) => state.baniList);
+  const liveBanis = useMemo(
+    () =>
+      storedPothi && baniList?.length
+        ? readerBanis(
+            resolveBanis(
+              baniItems(storedPothi).map((item) => item.baaniId),
+              baniList
+            )
+          )
+        : null,
+    [storedPothi, baniList]
+  );
+  // Rebuilt only when the banis or their names change, so a store update that
+  // leaves them as they were (a sync touching the pothi) does not reload the page.
+  const liveBaniKey = liveBanis?.map((bani) => `${bani.id}:${bani.titleUni}`).join("|") ?? "";
+  const currentPothi = useMemo(
+    () => (pothi && liveBanis?.length ? { ...pothi, banis: liveBanis } : pothi),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the banis, not the array
+    [pothi, liveBaniKey]
+  );
+  const readingPothi =
+    currentPothi && Array.isArray(currentPothi.banis) && currentPothi.banis.length > 0
+      ? currentPothi
+      : null;
   const pothiBaniByKey = useMemo(
     () => new Map((readingPothi?.banis ?? []).map((bani) => [String(bani.id), bani])),
     [readingPothi]

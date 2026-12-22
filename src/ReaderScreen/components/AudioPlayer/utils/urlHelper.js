@@ -31,10 +31,11 @@ export const formatUrlForTrackPlayer = (url) => {
 };
 
 /**
- * Check if URL is a local file
+ * Check if URL is a local file. A clip bundled with the app is not one: the
+ * player holds a `require()`d file's url as an asset object, not a string.
  */
 export const isLocalFile = (url) => {
-  if (!url) return false;
+  if (typeof url !== "string") return false;
   return url.startsWith("file://") || url.startsWith("/");
 };
 

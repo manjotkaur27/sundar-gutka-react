@@ -1,6 +1,6 @@
 import RNFS from "react-native-fs";
+import { getAccessToken } from "@common/sso/appTokens";
 import { reportTokenRejected } from "@common/sso/sessionRejection";
-import { readToken } from "@common/sso/tokenStore";
 import { constant, logMessage } from "@common";
 import { authedRequest } from "./khalisRequest";
 
@@ -53,7 +53,7 @@ export const uploadThemeImage = (path) => {
  * HTTP status: 0 when there was no connection, 401 when there is no session.
  */
 export const downloadThemeImage = async (imageId, toFile) => {
-  const token = await readToken();
+  const token = await getAccessToken();
   if (!token) return 401;
   try {
     const { statusCode } = await RNFS.downloadFile({

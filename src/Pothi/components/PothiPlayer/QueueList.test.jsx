@@ -28,7 +28,7 @@ jest.mock("@common", () => {
   const { Text: RNText } = require("react-native");
   return {
     CustomText: RNText,
-    STRINGS: { POTHI_NO_AUDIO_READ_YOURSELF: "No audio · read yourself" },
+    STRINGS: { POTHI_NO_AUDIO_AVAILABLE: "No audios available" },
   };
 });
 jest.mock("../../../ReaderScreen/components/AudioPlayer/style", () => ({
@@ -70,7 +70,7 @@ const mount = (props = {}) =>
 it("lists each named bani with its Sevadar and length, or that it has no audio", () => {
   const screen = mount();
   expect(screen.getByLabelText("ਜਪੁਜੀ ਸਾਹਿਬ, Bhai A · 20:00")).toBeTruthy();
-  expect(screen.getByLabelText("ਸ਼ਬਦ ਹਜ਼ਾਰੇ, No audio · read yourself")).toBeTruthy();
+  expect(screen.getByLabelText("ਸ਼ਬਦ ਹਜ਼ਾਰੇ, No audios available")).toBeTruthy();
   expect(screen.getByLabelText("ਜਾਪੁ ਸਾਹਿਬ, Bhai C · 1:02:05")).toBeTruthy();
   expect(screen.getAllByRole("button")).toHaveLength(3);
 });
@@ -85,7 +85,7 @@ it("plays the bani at the row's place in the pothi", () => {
 it("cannot play a bani with no recording", () => {
   const onPlay = jest.fn();
   const screen = mount({ onPlay });
-  const row = screen.getByLabelText("ਸ਼ਬਦ ਹਜ਼ਾਰੇ, No audio · read yourself");
+  const row = screen.getByLabelText("ਸ਼ਬਦ ਹਜ਼ਾਰੇ, No audios available");
   expect(row.props.accessibilityState).toEqual({ selected: false, disabled: true });
   fireEvent.press(row);
   expect(onPlay).not.toHaveBeenCalled();

@@ -7,6 +7,7 @@ import { act, render, waitFor } from "@testing-library/react-native";
 import { nowPlayingFor } from "@common/nowPlaying";
 
 import requestBaniAudio from "../../ReaderScreen/components/AudioPlayer/utils/requestBaniAudio";
+import { clearQueuedPothi, queuedPothiSnapshot, setQueuedPothi } from "../audio/queuedPothi";
 import usePothiDownloads from "../audio/usePothiDownloads";
 
 import PothiReaderAudio from "./PothiReaderAudio";
@@ -44,7 +45,7 @@ jest.mock("../audio/pothiPlaylist", () => ({
       baniId,
       track: baniId === 9 ? null : { id: `t${baniId}`, lyricsUrl: "l" },
     })),
-  queueIdFor: (entry) => `${entry.baniId}:${entry.track.id}`,
+  queueIdFor: (entry) => `${entry.baniId}:${entry.track ? entry.track.id : "ting"}`,
   resumePointFor: (entries, saved) => (saved ? { saved } : null),
 }));
 jest.mock(
@@ -105,7 +106,7 @@ beforeEach(() => {
   mockState = { isAudio: false, isAudioFeatureEnabled: true, isAudioAutoPlay: false };
   mockPlayer = {
     currentEntryIndex: null,
-    stoppedAt: null,
+    noAudioAt: null,
     isActive: false,
     isPlaying: false,
     progress: { position: 0 },
@@ -248,18 +249,19 @@ describe("the page following the audio", () => {
     expect(jumps(postMessage)).toEqual([]);
   });
 
-  it("takes the reader to the bani without audio the run stopped at", () => {
+  it("takes the reader to a bani without audio as its ting sounds", () => {
+    mockState = { ...mockState, isAudio: true };
     const { postMessage, rerender } = mount();
-    mockPlayer = { ...mockPlayer, stoppedAt: 1 };
+    mockPlayer = { ...mockPlayer, isActive: true, currentEntryIndex: 1, noAudioAt: 1 };
     rerender();
     expect(jumps(postMessage)).toEqual([{ bookmark: "pothi-bani-1", behavior: "instant" }]);
   });
 });
 
 describe("the player's actions", () => {
-  it("asks for a recording of the bani the run stopped at", () => {
+  it("asks for a recording of the bani without audio whose ting is playing", () => {
     mockState = { ...mockState, isAudio: true, baniLength: "LONG" };
-    mockPlayer.stoppedAt = 1;
+    mockPlayer.noAudioAt = 1;
     const { screen } = mount();
     act(() => screen.getByTestId("pothi-player").props.onRequestAudio());
     expect(requestBaniAudio).toHaveBeenCalledWith({
@@ -303,7 +305,7 @@ describe("where the audio was", () => {
     const { screen } = mount();
     screen.unmount();
     // nowPlayingProgress saves the player's place under this key.
-    const track = { id: "2:t2", album: "My pothi" };
+    const track = { id: "2:t2", pothiId: "p1", album: "My pothi" };
     expect(nowPlayingFor(track).progressKeyFor(track)).toBe("pothi-p1");
   });
 
@@ -334,10 +336,47 @@ describe("where the audio was", () => {
     mockState = { ...mockState, isAudio: true };
     mockPlayer = { ...mockPlayer, isActive: true, currentEntryIndex: 0 };
     const { screen } = mount();
-    const owner = nowPlayingFor({ id: "4:t4", album: "My pothi" });
+    const owner = nowPlayingFor({ id: "4:t4", pothiId: "p1", album: "My pothi" });
     expect(owner.screen).toEqual({ kind: "pothi", pothi });
-    expect(nowPlayingFor({ id: "77:t", album: "My pothi" })).toBeNull();
+    // A bani added to the pothi since is still the pothi's; another pothi's
+    // track, even of the same name and bani, is not.
+    expect(nowPlayingFor({ id: "77:t", pothiId: "p1" })).not.toBeNull();
+    expect(nowPlayingFor({ id: "4:t4", pothiId: "p2", album: "My pothi" })).toBeNull();
     act(() => screen.getByTestId("pothi-player").props.onClose());
-    expect(nowPlayingFor({ id: "4:t4", album: "My pothi" })).toBeNull();
+    expect(nowPlayingFor({ id: "4:t4", pothiId: "p1", album: "My pothi" })).toBeNull();
+  });
+});
+
+describe("who keeps the queue in step with the pothi", () => {
+  beforeEach(() => clearQueuedPothi("p1"));
+
+  it("this screen while it is open, the app-wide keeper once it closes on the audio", () => {
+    mockPlayer = { ...mockPlayer, isActive: true, currentEntryIndex: 0 };
+    const { screen } = mount();
+    expect(queuedPothiSnapshot()).toEqual({
+      pothiId: "p1",
+      title: "My pothi",
+      readerOpen: true,
+    });
+    screen.unmount();
+    expect(queuedPothiSnapshot()).toEqual({
+      pothiId: "p1",
+      title: "My pothi",
+      readerOpen: false,
+    });
+  });
+
+  it("no one once the audio has gone, but not before this screen took it up", () => {
+    // Left playing by an earlier visit: still the pothi's while this one opens.
+    setQueuedPothi("p1", "My pothi");
+    mockPlayer = { ...mockPlayer, isActive: false, currentEntryIndex: null };
+    const opened = mount();
+    expect(queuedPothiSnapshot().pothiId).toBe("p1");
+    mockPlayer = { ...mockPlayer, isActive: true, currentEntryIndex: 0 };
+    opened.rerender();
+    expect(queuedPothiSnapshot().pothiId).toBe("p1");
+    mockPlayer = { ...mockPlayer, isActive: false, currentEntryIndex: null };
+    opened.rerender();
+    expect(queuedPothiSnapshot().pothiId).toBeNull();
   });
 });

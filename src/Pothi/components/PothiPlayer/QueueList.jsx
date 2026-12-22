@@ -48,7 +48,7 @@ const QueueList = ({ entries, banis, currentIndex = null, onPlay, header = null 
           const iconColor = selected ? theme.c.onPrimary : theme.c.textBrand;
           const name = titleFor(bani);
           const detail = missing
-            ? STRINGS.POTHI_NO_AUDIO_READ_YOURSELF
+            ? STRINGS.POTHI_NO_AUDIO_AVAILABLE
             : `${entry.track.displayName} · ${formatClock(entry.track.trackLengthSec)}`;
           let Icon = PlayIcon;
           if (missing) Icon = ReadIcon;

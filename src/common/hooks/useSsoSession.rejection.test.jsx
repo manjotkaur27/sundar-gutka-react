@@ -8,12 +8,15 @@ import { reportTokenRejected } from "../sso/sessionRejection";
 
 import useSsoSession from "./useSsoSession";
 
-// When the users API refuses the token this session holds, the session ends the
-// way an expiry ends it: token cleared, database detached, signed out, and the
+// When the users API refuses the token of a session that cannot renew (no
+// refresh token), the session ends the way an expiry ends it: token cleared, database detached, signed out, and the
 // SESSION_EXPIRED toast. It must NOT purge preferences (an API refusal is not
 // the user's decision), must ignore a refusal of a token a newer sign-in has
 // already replaced, and must end the session once however many requests were
 // refused together.
+//
+// A session that can renew renews instead, and ends only when the SSO refuses
+// the renewal or the API refuses the renewed token too.
 //
 // The real sessionRejection module carries the reports, so this is the same
 // path a 401 from khalisRequest or dashboardSync takes.
@@ -27,11 +30,14 @@ const mockSwitchAnalytics = jest.fn();
 const mockPurge = jest.fn();
 const mockWriteLastAccount = jest.fn();
 const mockReadToken = jest.fn();
+const mockReadRefreshToken = jest.fn();
 const mockClearToken = jest.fn();
+const mockRefresh = jest.fn();
 const mockIsTokenValid = jest.fn();
 const mockEvents = [];
 
 jest.mock("react-redux", () => ({ useDispatch: () => mockDispatch }));
+jest.mock("@react-native-community/netinfo", () => ({ addEventListener: () => () => {} }));
 jest.mock("../actions", () => ({
   setAuthSession: (value) => ({ type: "SET_AUTH_SESSION", value }),
   clearAuthSession: () => ({ type: "CLEAR_AUTH_SESSION" }),
@@ -45,6 +51,12 @@ jest.mock("../sso/accountScope", () => ({
   purgeLocalUserData: (...a) => mockPurge(...a),
   writeLastAccount: (...a) => mockWriteLastAccount(...a),
 }));
+jest.mock("../sso/appTokens", () => ({
+  RENEW_AHEAD_MS: 24 * 60 * 60 * 1000,
+  isDueForRenewal: () => false,
+  refreshSession: (...a) => mockRefresh(...a),
+  onSessionEnded: () => () => {},
+}));
 jest.mock("../sso/jwt", () => ({
   decodeJwtPayload: () => ({ email: "a@b.c", exp: 4102444800 }),
   isTokenValid: (...a) => mockIsTokenValid(...a),
@@ -53,6 +65,7 @@ jest.mock("../sso/jwt", () => ({
 jest.mock("../sso/khalisSso", () => ({ consumeLoginRedirect: jest.fn(async () => null) }));
 jest.mock("../sso/tokenStore", () => ({
   readToken: (...a) => mockReadToken(...a),
+  readRefreshToken: (...a) => mockReadRefreshToken(...a),
   clearToken: (...a) => mockClearToken(...a),
   ensureInstallScopedToken: jest.fn(async () => {}),
 }));
@@ -95,6 +108,8 @@ beforeEach(() => {
   mockEvents.length = 0;
   storedToken = "tok-a";
   mockReadToken.mockImplementation(async () => storedToken);
+  // A sign-in from before refresh tokens, unless a test gives it one.
+  mockReadRefreshToken.mockResolvedValue(null);
   mockClearToken.mockImplementation(async () => {
     mockEvents.push("clearToken");
     storedToken = null;
@@ -356,6 +371,96 @@ describe("when ending the session fails", () => {
 
     expect(mockClearToken).toHaveBeenCalledTimes(2);
     expect(clearAuthCalls()).toHaveLength(1);
+    expect(mockToast).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a refusal of a session that can renew", () => {
+  beforeEach(() => {
+    mockReadRefreshToken.mockResolvedValue("refresh-a");
+  });
+
+  const sessionUpdates = () =>
+    mockDispatch.mock.calls.filter(([action]) => action.type === "SET_AUTH_SESSION");
+
+  it("renews instead of signing out, and carries on with the new token", async () => {
+    await mountSignedIn();
+    mockRefresh.mockImplementation(async () => {
+      storedToken = "tok-b";
+      return { status: "refreshed", accessToken: "tok-b" };
+    });
+
+    await reject("tok-a");
+
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
+    expect(mockClearToken).not.toHaveBeenCalled();
+    expect(clearAuthCalls()).toHaveLength(0);
+    expect(mockToast).not.toHaveBeenCalled();
+    expect(sessionUpdates()).toHaveLength(1);
+  });
+
+  it("renews once for a burst of refusals", async () => {
+    await mountSignedIn();
+    mockRefresh.mockImplementation(async () => {
+      storedToken = "tok-b";
+      return { status: "refreshed", accessToken: "tok-b" };
+    });
+
+    await reject("tok-a", "tok-a", "tok-a");
+
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends the session when the renewed token is refused as well", async () => {
+    // Renewing again would only go round: the API will not take this SSO's tokens.
+    await mountSignedIn();
+    mockRefresh.mockImplementation(async () => {
+      storedToken = "tok-b";
+      return { status: "refreshed", accessToken: "tok-b" };
+    });
+    await reject("tok-a");
+
+    await reject("tok-b");
+
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
+    expect(mockClearToken).toHaveBeenCalledTimes(1);
+    expect(mockTrack).toHaveBeenCalledWith("session_expired", { reason: "rejected" });
+    expect(mockToast).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the ending to the SSO's refusal of the renewal", async () => {
+    // refreshSession has cleared the tokens and told onSessionEnded already.
+    await mountSignedIn();
+    mockRefresh.mockResolvedValue({ status: "ended" });
+
+    await reject("tok-a");
+
+    expect(mockClearToken).not.toHaveBeenCalled();
+    expect(mockToast).not.toHaveBeenCalled();
+  });
+
+  it("keeps the session when the SSO cannot be reached, and asks again on the next refusal", async () => {
+    await mountSignedIn();
+    mockRefresh.mockResolvedValue({ status: "unavailable" });
+
+    await reject("tok-a");
+
+    expect(mockClearToken).not.toHaveBeenCalled();
+    expect(mockToast).not.toHaveBeenCalled();
+
+    await reject("tok-a");
+
+    expect(mockRefresh).toHaveBeenCalledTimes(2);
+    expect(mockClearToken).not.toHaveBeenCalled();
+  });
+
+  it("ends the session when the refresh token went meanwhile", async () => {
+    await mountSignedIn();
+    mockRefresh.mockResolvedValue({ status: "none" });
+
+    await reject("tok-a");
+
+    expect(mockClearToken).toHaveBeenCalledTimes(1);
     expect(mockToast).toHaveBeenCalledTimes(1);
   });
 });

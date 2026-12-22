@@ -4,6 +4,8 @@ import React from "react";
 
 import { act, fireEvent, render } from "@testing-library/react-native";
 
+import { pothiTimeline } from "../../audio/pothiPlaylist";
+
 import PothiPlayer from "./index";
 
 const mockDispatch = jest.fn();
@@ -54,7 +56,7 @@ jest.mock("@common", () => {
       SKIP_FORWARD_10: "Forward 10 seconds",
       POTHI_SEVADARS: "Sevadars",
       POTHI_MINIMISE_PLAYER: "Minimise player",
-      POTHI_NO_AUDIO_READ_YOURSELF: "No audio · read yourself",
+      POTHI_NO_AUDIO_AVAILABLE: "No audios available",
       POTHI_BANI_OF: "Bani {current} of {total}",
       REQUEST_AUDIO_FOR_THIS_PAATH: "Request audio",
       please_choose_a_track: "Choose a reciter for",
@@ -168,12 +170,15 @@ const BANIS = [
 ];
 const DOWNLOADS = [{ trackKey: "a/japji.m4a" }, { trackKey: "a/jaap.m4a" }];
 
-const makePlayer = (over = {}) => ({
+// The hook's bar is the whole pothi's.
+const makePlayer = (over = {}, entries = ENTRIES) => ({
   currentEntryIndex: null,
+  startIndex: 0,
+  noAudioAt: null,
   isActive: false,
   isPlaying: false,
   isBuffering: false,
-  timeline: { parts: [], total: 0 },
+  timeline: pothiTimeline(entries),
   position: 0,
   toggle: jest.fn(),
   playEntry: jest.fn(),
@@ -189,7 +194,7 @@ const mount = (props = {}) =>
       banis={BANIS}
       downloads={DOWNLOADS}
       title="My pothi"
-      player={makePlayer()}
+      player={makePlayer({}, props.entries)}
       onRequestAudio={jest.fn()}
       onClose={jest.fn()}
       setRate={jest.fn()}
@@ -204,7 +209,8 @@ describe("the track row", () => {
     const screen = mount();
     expect(screen.getByText("ਜਪੁਜੀ ਸਾਹਿਬ")).toBeTruthy();
     expect(screen.getByText("Bhai A · Bani 1 of 3")).toBeTruthy();
-    expect(screen.getByText("0:00 / 20:00")).toBeTruthy();
+    // The whole pothi's audio, past the bani without any.
+    expect(screen.getByText("0:00 / 30:00")).toBeTruthy();
   });
 
   it("has one download button for the audio of the whole pothi", () => {
@@ -214,29 +220,52 @@ describe("the track row", () => {
     expect(button.props.track).toBeUndefined();
   });
 
-  it("follows the bani playing, with the player's clock", () => {
+  it("follows the bani playing, with the player's clock, which counts audio alone", () => {
+    // Bani 3 decoded at 610 s, 75 s in, after Japji's 1200 s and the slice of the
+    // bani without audio.
+    const timeline = pothiTimeline(ENTRIES, { index: 2, length: 610 });
     const player = makePlayer({
       currentEntryIndex: 2,
       isActive: true,
       isPlaying: true,
-      timeline: { parts: [{ index: 2, start: 0, length: 610 }], total: 610 },
-      position: 75,
+      timeline,
+      position: timeline.parts[2].start + 75,
     });
     const screen = mount({ player });
     expect(screen.getByText("ਜਾਪੁ ਸਾਹਿਬ")).toBeTruthy();
     expect(screen.getByText("Bhai C · Bani 3 of 3")).toBeTruthy();
-    expect(screen.getByText("1:15 / 10:10")).toBeTruthy();
+    expect(screen.getByText("21:15 / 30:10")).toBeTruthy();
     expect(screen.getByLabelText("Pause")).toBeTruthy();
   });
 
-  it("stopped at a bani without audio: names it, says to read it, and offers to request it", () => {
+  it("at a bani without audio: names it, says to read it, and offers to request it", () => {
     const onRequestAudio = jest.fn();
-    const screen = mount({ stoppedAt: 1, onRequestAudio });
+    const player = makePlayer({ currentEntryIndex: 1, noAudioAt: 1, isActive: true });
+    const screen = mount({ player, onRequestAudio });
     expect(screen.getByText("ਸ਼ਬਦ ਹਜ਼ਾਰੇ")).toBeTruthy();
-    expect(screen.getByText("No audio · read yourself")).toBeTruthy();
+    expect(screen.getByText("No audios available")).toBeTruthy();
     expect(screen.queryByText(/ \/ /)).toBeNull();
     fireEvent.press(screen.getByRole("link"));
     expect(onRequestAudio).toHaveBeenCalled();
+  });
+
+  it("through a ting's wait: the dot crosses its slice, Play goes on, and the bar seeks", () => {
+    const player = makePlayer({
+      currentEntryIndex: 1,
+      noAudioAt: 1,
+      isActive: true,
+      position: 1210,
+    });
+    const screen = mount({ player });
+    const slider = screen.getByTestId("slider");
+    expect(slider.props.disabled).toBe(false);
+    expect(slider.props.value).toBe(1210);
+    fireEvent.press(screen.getByLabelText("Play"));
+    expect(player.toggle).toHaveBeenCalled();
+    act(() => slider.props.onSlidingComplete([1500]));
+    expect(player.seekTo).toHaveBeenCalledWith(1500);
+    fireEvent.press(screen.getByLabelText("Forward 10 seconds"));
+    expect(player.seekBy).toHaveBeenCalledWith(10);
   });
 });
 
@@ -265,6 +294,22 @@ describe("transport", () => {
     expect(player.toggle).toHaveBeenCalled();
   });
 
+  it("starts from a bani without audio: names it, and Play sounds its ting", () => {
+    const player = makePlayer({ startIndex: 1 });
+    const screen = mount({ player });
+    expect(screen.getByText("ਸ਼ਬਦ ਹਜ਼ਾਰੇ")).toBeTruthy();
+    fireEvent.press(screen.getByLabelText("Play"));
+    expect(player.toggle).toHaveBeenCalled();
+  });
+
+  it("offers no Play for a pothi with no audio at all", () => {
+    const silent = ENTRIES.map((entry) => ({ ...entry, tracks: [], track: null }));
+    const player = makePlayer({}, silent);
+    const screen = mount({ player, entries: silent });
+    fireEvent.press(screen.getByLabelText("Play"));
+    expect(player.toggle).not.toHaveBeenCalled();
+  });
+
   it("seeks to where the slider is let go", () => {
     const player = makePlayer({
       currentEntryIndex: 0,
@@ -277,19 +322,12 @@ describe("transport", () => {
   });
 });
 
-describe("the run's progress bar", () => {
+describe("the pothi's progress bar", () => {
   // Two banis with audio back to back: one run of 20 + 10 minutes.
   const RUN_ENTRIES = [ENTRIES[0], ENTRIES[2]];
   const RUN_BANIS = [BANIS[0], BANIS[2]];
-  const RUN_TIMELINE = {
-    parts: [
-      { index: 0, start: 0, length: 1200 },
-      { index: 1, start: 1200, length: 600 },
-    ],
-    total: 1800,
-  };
 
-  it("covers the whole run Play would start, marked where each bani begins", () => {
+  it("covers the whole pothi before it plays, marked where each bani begins", () => {
     const screen = mount({ entries: RUN_ENTRIES, banis: RUN_BANIS });
     expect(screen.getByText("0:00 / 30:00")).toBeTruthy();
     const slider = screen.getByTestId("slider");
@@ -298,13 +336,20 @@ describe("the run's progress bar", () => {
     expect(slider.props.renderTrackMarkComponent).toEqual(expect.any(Function));
   });
 
-  it("shows the playing position on the run's clock", () => {
-    const player = makePlayer({
-      currentEntryIndex: 1,
-      isActive: true,
-      timeline: RUN_TIMELINE,
-      position: 1300,
-    });
+  it("gives a bani without audio a slice of its own, which the clock does not count", () => {
+    const screen = mount();
+    const slider = screen.getByTestId("slider");
+    // 2.5% of the 1800 s of audio.
+    expect(slider.props.maximumValue).toBe(1845);
+    expect(slider.props.trackMarks).toEqual([1200, 1245]);
+    expect(screen.getByText("0:00 / 30:00")).toBeTruthy();
+  });
+
+  it("shows the playing position on the pothi's clock", () => {
+    const player = makePlayer(
+      { currentEntryIndex: 1, isActive: true, position: 1300 },
+      RUN_ENTRIES
+    );
     const screen = mount({ entries: RUN_ENTRIES, banis: RUN_BANIS, player });
     expect(screen.getByText("21:40 / 30:00")).toBeTruthy();
     expect(screen.getByText("Bhai C · Bani 2 of 2")).toBeTruthy();
@@ -319,8 +364,8 @@ describe("the run's progress bar", () => {
     expect(box.children[0].props.style).toMatchObject({ width: 2, backgroundColor: "s" });
   });
 
-  it("draws no mark for a run of one bani", () => {
-    const screen = mount();
+  it("draws no mark for a pothi of one bani", () => {
+    const screen = mount({ entries: [ENTRIES[0]], banis: [BANIS[0]] });
     expect(screen.getByTestId("slider").props.renderTrackMarkComponent).toBeUndefined();
   });
 });

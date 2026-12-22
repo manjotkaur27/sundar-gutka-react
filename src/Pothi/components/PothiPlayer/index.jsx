@@ -32,7 +32,7 @@ import {
   useAudioThemedStyles,
 } from "../../../ReaderScreen/components/AudioPlayer/useAudioTheme";
 import formatClock from "../../../ReaderScreen/components/AudioPlayer/utils/formatClock";
-import { audioRunFrom, runTimeline } from "../../audio/pothiPlaylist";
+import { clockAt } from "../../audio/pothiPlaylist";
 import QueueList from "./QueueList";
 import SevadarList from "./SevadarList";
 
@@ -68,9 +68,10 @@ const pillSlotBase = { flexDirection: "row", flexShrink: 1, minWidth: 0 };
  *   - A Sevadars pill sets the reciter for each bani of the pothi.
  *   - Ten seconds back and forward beside Play.
  *   - The track row names the bani as well as its Sevadar.
- *   - A bani with no recording stops the audio in place: the row names it, says
- *     to read it, and links to request audio for it, and Play carries on with
- *     the next bani that has audio. The player stays the player throughout.
+ *   - A bani with no recording sounds a ting and waits a few seconds before the
+ *     next bani: meanwhile the row names it, says to read it, and links to
+ *     request audio for it, and Play goes on at once. It has a slice of the bar
+ *     of its own, which the clock does not count.
  */
 const PothiPlayer = ({
   entries,
@@ -78,7 +79,6 @@ const PothiPlayer = ({
   downloads,
   title = "",
   player,
-  stoppedAt = null,
   onRequestAudio,
   onClose,
   setRate,
@@ -99,35 +99,24 @@ const PothiPlayer = ({
   );
 
   // The bani the controls are about: the one playing, or the one Play would
-  // start — after a stop, the first with audio past it.
-  const focusIndex = useMemo(() => {
-    if (player.currentEntryIndex != null) return player.currentEntryIndex;
-    const from = stoppedAt != null ? stoppedAt + 1 : 0;
-    return audioRunFrom(entries, from)[0] ?? audioRunFrom(entries, 0)[0] ?? null;
-  }, [player.currentEntryIndex, entries, stoppedAt]);
+  // start.
+  const focusIndex =
+    player.currentEntryIndex ?? (entries[player.startIndex] ? player.startIndex : null);
+  const hasAudio = useMemo(() => entries.some((entry) => entry.track), [entries]);
   const focus = focusIndex != null ? entries[focusIndex] : null;
   const focusBani = focusIndex != null ? banis[focusIndex] : null;
   const track = focus?.track ?? null;
-  // Stopped at a bani with no recording, until the next run starts.
-  const stoppedBani =
-    stoppedAt != null && !player.isActive && banis[stoppedAt] ? banis[stoppedAt] : null;
+  // At a bani with no recording, through its ting and the wait after it.
+  const stoppedBani = player.noAudioAt != null ? banis[player.noAudioAt] ?? null : null;
   const shownBani = stoppedBani ?? focusBani;
 
-  // The clock, slider and marks cover the whole run, as video chapters do: the
-  // queued run while there is one, else the run Play would start, so the bar
-  // shows its length before it plays.
-  const timeline = useMemo(
-    () =>
-      player.isActive
-        ? player.timeline
-        : runTimeline(entries, focusIndex != null ? audioRunFrom(entries, focusIndex) : []),
-    [player.isActive, player.timeline, entries, focusIndex]
-  );
+  // The slider and marks cover the whole pothi, as video chapters do, so the bar
+  // shows its length before it plays; the clock counts its audio alone.
+  const { timeline } = player;
   const position = player.isActive ? Number(player.position) || 0 : 0;
-  const duration = timeline.total;
   const boundaries = useMemo(() => timeline.parts.slice(1).map((part) => part.start), [timeline]);
-  const elapsedLabel = formatClock(position);
-  const durationLabel = formatClock(duration);
+  const elapsedLabel = formatClock(clockAt(timeline, position));
+  const durationLabel = formatClock(timeline.audioTotal);
   const accent = player.isActive ? theme.c.textBrand : theme.c.border;
   const { height: barHeight, padding: barPadding } = styles.topControlBar;
   const barGrows = useMemo(() => ({ height: undefined, minHeight: barHeight }), [barHeight]);
@@ -305,7 +294,7 @@ const PothiPlayer = ({
               )}
               {(stoppedBani || !track) && (
                 <CustomText style={[styles.trackInfoText, styles.timestampWithColor]}>
-                  {STRINGS.POTHI_NO_AUDIO_READ_YOURSELF}
+                  {STRINGS.POTHI_NO_AUDIO_AVAILABLE}
                 </CustomText>
               )}
               {stoppedBani && (
@@ -352,7 +341,7 @@ const PothiPlayer = ({
             <Slider
               value={position}
               minimumValue={0}
-              maximumValue={duration > 0 ? duration : 1}
+              maximumValue={timeline.total > 0 ? timeline.total : 1}
               onSlidingComplete={(value) => player.seekTo(Array.isArray(value) ? value[0] : value)}
               minimumTrackTintColor={accent}
               maximumTrackTintColor={theme.c.surfaceSelected}
@@ -387,7 +376,8 @@ const PothiPlayer = ({
             <Pressable
               style={styles.transportButton}
               onPress={player.toggle}
-              disabled={!track || player.isBuffering}
+              // A bani without audio in focus still plays: its ting, then on.
+              disabled={!hasAudio || player.isBuffering}
               accessibilityRole="button"
               accessibilityLabel={player.isPlaying ? STRINGS.PAUSE : STRINGS.PLAY}
             >
@@ -446,7 +436,11 @@ PothiPlayer.propTypes = {
   title: PropTypes.string,
   player: PropTypes.shape({
     currentEntryIndex: PropTypes.number,
+    /** The bani Play starts a pothi not yet playing at. */
+    startIndex: PropTypes.number,
     isActive: PropTypes.bool,
+    /** The bani without audio whose ting and wait are playing. */
+    noAudioAt: PropTypes.number,
     isPlaying: PropTypes.bool,
     isBuffering: PropTypes.bool,
     timeline: PropTypes.shape({
@@ -455,19 +449,20 @@ PothiPlayer.propTypes = {
           index: PropTypes.number,
           start: PropTypes.number,
           length: PropTypes.number,
+          hasAudio: PropTypes.bool,
+          clockStart: PropTypes.number,
         })
       ),
       total: PropTypes.number,
+      audioTotal: PropTypes.number,
     }),
-    /** Seconds into the run, on its combined clock. */
+    /** Where playback is on the pothi's bar (see pothiTimeline). */
     position: PropTypes.number,
     toggle: PropTypes.func,
     playEntry: PropTypes.func,
     seekTo: PropTypes.func,
     seekBy: PropTypes.func,
   }).isRequired,
-  /** The bani without audio the last run stopped at; Play carries on after it. */
-  stoppedAt: PropTypes.number,
   onRequestAudio: PropTypes.func.isRequired,
   onClose: PropTypes.func.isRequired,
   setRate: PropTypes.func.isRequired,
