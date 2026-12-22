@@ -1,4 +1,5 @@
-import { readToken } from "@common/sso/tokenStore";
+import { getAccessToken } from "@common/sso/appTokens";
+import { reportTokenRejected } from "@common/sso/sessionRejection";
 import { isNetworkFailure, logError, logMessage } from "@common";
 
 // One authenticated request to the Khalis users API, with a timeout and a
@@ -29,6 +30,8 @@ export const request = async (url, { method = "GET", body, token } = {}) => {
       },
       body: payload,
     });
+    // The token itself was refused, not this request: the session hears of it.
+    if (response.status === 401 && token) reportTokenRejected(token);
     if (response.status === 204) return { ok: true, status: 204, data: null };
     const text = await response.text();
     let data = null;
@@ -61,7 +64,7 @@ export const request = async (url, { method = "GET", body, token } = {}) => {
 
 /** The same, with the SSO bearer token; `401 signed-out` when there is none. */
 export const authedRequest = async (url, options = {}) => {
-  const token = await readToken();
+  const token = await getAccessToken();
   if (!token) return { ok: false, status: 401, error: "signed-out" };
   return request(url, { ...options, token });
 };

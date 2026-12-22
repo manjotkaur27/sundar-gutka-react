@@ -31,6 +31,7 @@ import NetworkProvider from "./src/common/context/NetworkProvider";
 import { TextScaleProvider } from "./src/common/context/TextScaleContext";
 import ThemeProvider from "./src/common/context/ThemeProvider";
 import useLanguageCheck from "./src/common/hooks/useLanguageCheck";
+import useLocalAudioSwap from "./src/common/hooks/useLocalAudioSwap";
 import useNowPlayingTap from "./src/common/hooks/useNowPlayingTap";
 import useOfflinePlaybackGuard from "./src/common/hooks/useOfflinePlaybackGuard";
 import useOfflineSyncToast from "./src/common/hooks/useOfflineSyncToast";
@@ -45,6 +46,7 @@ import useAudioCatalogSync from "./src/common/services/useAudioCatalogSync";
 import toastConfig from "./src/common/toastConfig";
 import { TrackPlayerSetup } from "./src/common/TrackPlayerUtils";
 import Navigation from "./src/navigation";
+import usePothiQueueKeeper from "./src/Pothi/audio/usePothiQueueKeeper";
 import useInAppUpdate from "./src/services/appUpdate/useInAppUpdate";
 import useBaniDbV2Sync from "./src/services/banidbV2/useBaniDbV2Sync";
 import useDashboardSync from "./src/services/dashboard/useDashboardSync";
@@ -79,6 +81,9 @@ const GlobalServices = () => {
   useGlobalDownloadManager();
   useStorageMigration();
   useOfflinePlaybackGuard();
+  useLocalAudioSwap();
+  // A pothi playing on with its Reader closed follows the pothi as it changes.
+  usePothiQueueKeeper();
   useOnboardingTrigger();
   useLanguageCheck();
   useOfflineSyncToast();

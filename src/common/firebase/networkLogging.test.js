@@ -37,6 +37,10 @@ const EXEMPT = {
   // unreachable IdP, so its `logError` only ever sees a genuine fault — an HTTP
   // 500 from the delete endpoint, or an exception that is not the connection.
   "common/sso/deleteAccount.js": true,
+  // A failed connection is caught and logs nothing; its `logError` is only for
+  // an SSO answer that is wrong in itself  a 200 without a usable token pair,
+  // or a 4xx other than the invalid_grant it expects.
+  "common/sso/appTokens.js": true,
   // Anything reaching its catch is AsyncStorage, not the check itself.
   "HomeScreen/hooks/useDatabaseUpdateCheck.js": true,
   // Filesystem, not network — it only imports fetch-shaped helpers.

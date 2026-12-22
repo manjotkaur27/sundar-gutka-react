@@ -1,15 +1,16 @@
 /* eslint-env jest */
 import {
-  audioRunFrom,
+  NO_AUDIO_SHARE,
   buildPothiPlaylist,
   chooseTrack,
+  clockAt,
+  isNoAudioId,
   locateOnTimeline,
-  missingAfterRun,
   pothiAudioSeconds,
+  pothiTimeline,
   queueIdFor,
   resumePointFor,
   roundedMinutes,
-  runTimeline,
   tracksForBani,
 } from "./pothiPlaylist";
 
@@ -153,38 +154,6 @@ const entries = [
   { track: null },
 ];
 
-describe("audioRunFrom", () => {
-  it("runs from the first bani with audio through each one after it that has audio", () => {
-    expect(audioRunFrom(entries, 0)).toEqual([0, 1]);
-  });
-
-  it("skips ahead to the next bani with audio", () => {
-    expect(audioRunFrom(entries, 2)).toEqual([3]);
-  });
-
-  it("is empty when nothing from there on has audio", () => {
-    expect(audioRunFrom(entries, 4)).toEqual([]);
-    expect(audioRunFrom([], 0)).toEqual([]);
-  });
-
-  it("treats a negative start as the first bani", () => {
-    expect(audioRunFrom(entries, -3)).toEqual([0, 1]);
-  });
-});
-
-describe("missingAfterRun", () => {
-  it("names the bani without audio the run stops at", () => {
-    expect(missingAfterRun(entries, [0, 1])).toBe(2);
-    expect(missingAfterRun(entries, [3])).toBe(4);
-  });
-
-  it("is null when the run ends the pothi, or there is no run", () => {
-    expect(missingAfterRun(entries.slice(0, 2), [0, 1])).toBeNull();
-    expect(missingAfterRun(entries, [])).toBeNull();
-    expect(missingAfterRun(entries, null)).toBeNull();
-  });
-});
-
 describe("pothiAudioSeconds and roundedMinutes", () => {
   it("adds up the length of every bani with a recording", () => {
     expect(pothiAudioSeconds(entries)).toBe(180);
@@ -199,53 +168,65 @@ describe("pothiAudioSeconds and roundedMinutes", () => {
   });
 });
 
-describe("runTimeline", () => {
-  const run = [0, 1];
+describe("pothiTimeline", () => {
+  // 180 s of audio, so each bani without any takes 4.5 s of the bar.
+  const slice = 180 * NO_AUDIO_SHARE;
 
-  it("places each bani of a run on one clock, in queue order", () => {
-    expect(runTimeline(entries, run)).toEqual({
+  it("puts every bani on the bar, a bani without audio as a slice the clock does not count", () => {
+    expect(pothiTimeline(entries)).toEqual({
       parts: [
-        { index: 0, start: 0, length: 100 },
-        { index: 1, start: 100, length: 50 },
+        { index: 0, start: 0, length: 100, hasAudio: true, clockStart: 0 },
+        { index: 1, start: 100, length: 50, hasAudio: true, clockStart: 100 },
+        { index: 2, start: 150, length: slice, hasAudio: false, clockStart: 150 },
+        { index: 3, start: 150 + slice, length: 30, hasAudio: true, clockStart: 150 },
+        { index: 4, start: 180 + slice, length: slice, hasAudio: false, clockStart: 180 },
       ],
-      total: 150,
+      total: 180 + 2 * slice,
+      audioTotal: 180,
     });
   });
 
-  it("uses the playing bani's decoded length when it has one", () => {
-    expect(runTimeline(entries, run, { index: 0, length: 102 }).parts[1].start).toBe(102);
-    expect(runTimeline(entries, run, { index: 0, length: 0 }).total).toBe(150);
+  it("uses the playing bani's decoded length", () => {
+    const timeline = pothiTimeline(entries, { index: 1, length: 52 });
+    expect(timeline.audioTotal).toBe(182);
+    expect(timeline.parts[2].clockStart).toBe(152);
   });
 
-  it("is empty with no run", () => {
-    expect(runTimeline(entries, [])).toEqual({ parts: [], total: 0 });
-    expect(runTimeline(entries, null)).toEqual({ parts: [], total: 0 });
+  it("has no length for a pothi with no audio", () => {
+    expect(pothiTimeline([{ track: null }]).total).toBe(0);
+    expect(pothiTimeline(undefined)).toEqual({ parts: [], total: 0, audioTotal: 0 });
   });
 });
 
-describe("locateOnTimeline", () => {
-  const timeline = runTimeline(entries, [0, 1]);
+describe("locateOnTimeline and clockAt", () => {
+  const timeline = pothiTimeline(entries);
+  const slice = 180 * NO_AUDIO_SHARE;
 
-  it("finds the bani a point falls in and how far into it", () => {
-    expect(locateOnTimeline(timeline, 40)).toEqual({ queueIndex: 0, offset: 40 });
-    expect(locateOnTimeline(timeline, 100)).toEqual({ queueIndex: 1, offset: 0 });
-    expect(locateOnTimeline(timeline, 120)).toEqual({ queueIndex: 1, offset: 20 });
+  it("finds the bani a point on the bar falls in, by entry index, and how far into it", () => {
+    expect(locateOnTimeline(timeline, 40)).toEqual({ index: 0, offset: 40 });
+    expect(locateOnTimeline(timeline, 100)).toEqual({ index: 1, offset: 0 });
+    expect(locateOnTimeline(timeline, 152)).toEqual({ index: 2, offset: 2 });
+    expect(locateOnTimeline(timeline, 160 + slice)).toEqual({ index: 3, offset: 10 });
   });
 
-  it("clamps a point to the run", () => {
-    expect(locateOnTimeline(timeline, -5)).toEqual({ queueIndex: 0, offset: 0 });
-    expect(locateOnTimeline(timeline, 999)).toEqual({ queueIndex: 1, offset: 50 });
-    expect(locateOnTimeline(timeline, "bad")).toEqual({ queueIndex: 0, offset: 0 });
-  });
-
-  it("is null for an empty run", () => {
+  it("clamps a point to the bar, and has nothing for an empty one", () => {
+    expect(locateOnTimeline(timeline, -5)).toEqual({ index: 0, offset: 0 });
+    expect(locateOnTimeline(timeline, "bad")).toEqual({ index: 0, offset: 0 });
+    expect(locateOnTimeline(timeline, 9999).index).toBe(4);
     expect(locateOnTimeline({ parts: [], total: 0 }, 10)).toBeNull();
   });
+
+  it("counts only audio on the clock, the same anywhere in a slice", () => {
+    expect(clockAt(timeline, 40)).toBe(40);
+    expect(clockAt(timeline, 151)).toBe(150);
+    expect(clockAt(timeline, 154)).toBe(150);
+    expect(clockAt(timeline, 160 + slice)).toBe(160);
+    expect(clockAt({ parts: [], total: 0 }, 10)).toBe(0);
+  });
 });
 
-describe("resumePointFor", () => {
+describe("queue ids and resumePointFor", () => {
   const entry = (baniId, id) => ({ baniId, track: id ? { id } : null });
-  // Two runs: banis 2, 4, 6, then a bani without audio, then 10 and 11.
   const pothi = [
     entry(2, "a"),
     entry(4, "b"),
@@ -255,26 +236,35 @@ describe("resumePointFor", () => {
     entry(11, "e"),
   ];
 
-  it("names a recording by bani and track, as the queue does", () => {
+  it("names a recording by bani and track, and a bani without one by its ting", () => {
     expect(queueIdFor(pothi[1])).toBe("4:b");
+    expect(queueIdFor(pothi[3])).toBe("9:ting");
+    expect(isNoAudioId("9:ting")).toBe(true);
+    expect(isNoAudioId("4:b")).toBe(false);
+    expect(isNoAudioId(undefined)).toBe(false);
   });
 
-  it("takes up the saved bani at its point, in the run it belongs to", () => {
+  it("takes up the saved bani at its point", () => {
     expect(resumePointFor(pothi, { trackId: "6:c", position: 42 })).toEqual({
-      fromEntry: 0,
       atEntry: 2,
       position: 42,
     });
     expect(resumePointFor(pothi, { trackId: "11:e", position: 5 })).toEqual({
-      fromEntry: 4,
       atEntry: 5,
       position: 5,
     });
   });
 
+  it("takes up a bani left during its ting with the ting", () => {
+    expect(resumePointFor(pothi, { trackId: "9:ting", position: 3 })).toEqual({
+      atEntry: 3,
+      position: 0,
+    });
+    expect(resumePointFor(pothi, { trackId: "77:ting", position: 3 })).toBeNull();
+  });
+
   it("starts a bani whose Sevadar has changed from its top", () => {
     expect(resumePointFor(pothi, { trackId: "4:old", position: 42 })).toEqual({
-      fromEntry: 0,
       atEntry: 1,
       position: 0,
     });
