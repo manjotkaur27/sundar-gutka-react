@@ -1,4 +1,5 @@
 /* eslint-env jest */
+import { Image } from "react-native";
 import { exists } from "react-native-fs";
 import TrackPlayer from "react-native-track-player";
 import { replaceActiveTrack } from "@common/localAudioSwap";
@@ -210,5 +211,26 @@ describe("applyPothiChanges", () => {
       { id: "4:b" }
     );
     expect(TrackPlayer.load).not.toHaveBeenCalled();
+  });
+
+  // TrackPlayer.load passes a track to the native side untouched, and iOS
+  // crashes on the number `require` gives for a bundled file.
+  it("loads another Sevadar, or a ting, with its bundled files resolved", async () => {
+    const resolved = { uri: "file:///app/bundled" };
+    const resolve = jest.spyOn(Image, "resolveAssetSource").mockReturnValue(resolved);
+    const listWith = (playing) => [
+      { baniId: 2, track: track("a") },
+      { baniId: 4, track: playing },
+      { baniId: 9, track: null },
+    ];
+    await applyPothiChanges({ old: OLD, active: 1, list: listWith(track("c")), trackFor });
+    expect(TrackPlayer.load).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "4:c", url: "https://cdn/c.m4a", artwork: resolved })
+    );
+    await applyPothiChanges({ old: OLD, active: 1, list: listWith(null), trackFor });
+    expect(TrackPlayer.load).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "4:ting", url: resolved, artwork: resolved })
+    );
+    resolve.mockRestore();
   });
 });

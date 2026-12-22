@@ -1,3 +1,4 @@
+import { Image } from "react-native";
 import { exists } from "react-native-fs";
 import TrackPlayer from "react-native-track-player";
 import { replaceActiveTrack } from "@common/localAudioSwap";
@@ -69,6 +70,11 @@ const sameBanis = (entries, slots) =>
 
 const indexesBelow = (count) => Array.from({ length: count }, (_, i) => i);
 
+// A file bundled with the app, as the player's native side takes it. `require`
+// gives a number, which TrackPlayer.add turns into this but TrackPlayer.load
+// passes on as it is — and iOS crashes on a number.
+const bundled = (asset) => Image.resolveAssetSource(asset);
+
 /**
  * The player track for a pothi entry: its recording — from the file on the
  * phone when there is one — or, for a bani without one, its ting.
@@ -88,12 +94,12 @@ export const toPlayerTrack = async (entry, { pothiId, albumTitle, titleFor }) =>
     pothiId,
     title: titleFor(baniId),
     album: albumTitle,
-    artwork: require("../../../images/sundar_gutka_icon.png"),
+    artwork: bundled(require("../../../images/sundar_gutka_icon.png")),
   };
   if (!track) {
     return {
       ...shared,
-      url: require("../../../assets/sounds/pothi_no_audio_ting.mp3"),
+      url: bundled(require("../../../assets/sounds/pothi_no_audio_ting.mp3")),
       artist: STRINGS.POTHI_NO_AUDIO_AVAILABLE,
       duration: NO_AUDIO_CLIP_SEC,
     };
