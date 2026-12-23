@@ -14,7 +14,11 @@ import {
 // instead of the app landing on its default screen.
 
 jest.mock("@react-navigation/native", () => ({
-  createNavigationContainerRef: () => ({ isReady: jest.fn(), navigate: jest.fn() }),
+  createNavigationContainerRef: () => ({
+    isReady: jest.fn(),
+    navigate: jest.fn(),
+    getCurrentRoute: jest.fn(),
+  }),
 }));
 jest.mock("@database", () => ({
   getBaniByID: jest.fn(async () => ({ gurmukhiUni: "ਗੁਰ ਮੰਤ੍ਰ" })),
@@ -212,6 +216,32 @@ describe("a tap on the audio player's notification", () => {
     navigationRef.isReady.mockReturnValue(true);
     flushPendingNotificationRoute();
     expect(navigationRef.navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the screen alone when asked to and it is already in front", async () => {
+    const reader = (params) => ({ name: "Reader", params: { params } });
+    TrackPlayer.getActiveTrack.mockResolvedValue({ id: "a", title: "ਜਪੁ" });
+    navigationRef.getCurrentRoute.mockReturnValue(reader({ id: "2" }));
+    await openNowPlaying({ leaveIfInFront: true });
+    expect(navigationRef.navigate).not.toHaveBeenCalled();
+
+    // Another bani in front, and the same bani inside a pothi, are not it.
+    navigationRef.getCurrentRoute.mockReturnValue(reader({ id: 4 }));
+    await openNowPlaying({ leaveIfInFront: true });
+    navigationRef.getCurrentRoute.mockReturnValue(reader({ id: 2, pothi }));
+    await openNowPlaying({ leaveIfInFront: true });
+    expect(navigationRef.navigate).toHaveBeenCalledTimes(2);
+
+    TrackPlayer.getActiveTrack.mockResolvedValue({ id: "2:a", album: "Morning" });
+    await openNowPlaying({ leaveIfInFront: true });
+    expect(navigationRef.navigate).toHaveBeenCalledTimes(2);
+    TrackPlayer.getActiveTrack.mockResolvedValue(null);
+  });
+
+  it("stays put when `unless` says so", async () => {
+    TrackPlayer.getActiveTrack.mockResolvedValueOnce({ id: "a", title: "ਜਪੁ" });
+    await openNowPlaying({ unless: () => true });
+    expect(navigationRef.navigate).not.toHaveBeenCalled();
   });
 
   it("does nothing when the player's track belongs to no screen, or there is none", async () => {
