@@ -206,7 +206,6 @@ jest.mock("../Pothi/hooks/useFetchPothi", () => (banis) =>
 
 // Every string resolves to its own key, so the tests assert WHICH string the
 // screen chose without depending on the English wording.
-const mockShowConfirm = jest.fn();
 const mockShowInfoToast = jest.fn();
 const mockStrings = new Proxy(
   { formatString: (template, values) => `${template}:${JSON.stringify(values)}` },
@@ -256,6 +255,10 @@ jest.mock("@common", () => ({
       type: "REMOVE_TUK_BOOKMARK",
       payload: { baniId, elementId },
     })),
+    setPothiSavedPosition: jest.fn((id, position) => ({
+      type: "SET_POTHI_SAVED_POSITION",
+      payload: { id, position },
+    })),
   },
   useScreenAnalytics: jest.fn(),
   logMessage: jest.fn(),
@@ -297,7 +300,6 @@ jest.mock("@common", () => ({
     return <View testID="status-bar" {...props} />;
   },
   useBackHandler: jest.fn(),
-  showConfirm: (...args) => mockShowConfirm(...args),
   showInfoToast: (...args) => mockShowInfoToast(...args),
   get STRINGS() {
     return mockStrings;
@@ -824,6 +826,50 @@ describe("Reader", () => {
     );
 
     expect(findScrollToPosition().elementId).toBe("element456");
+    // Where the reader last scrolled goes to the top of the screen, with the
+    // room for the bottom bar sent along.
+    expect(findScrollToPosition()).toMatchObject({
+      center: false,
+      bottomInset: expect.any(Number),
+    });
+  });
+
+  it("opens at the line saved with a long press, wherever the reader last scrolled", async () => {
+    mockState.savePosition = { 123: "element456" };
+    mockState.tukBookmarks = { 123: [{ elementId: 9, sequence: "3" }] };
+    mockPostMessage.mockClear();
+    render(<Reader navigation={mockNavigation} route={mockRoute} />);
+
+    const findScrollToPosition = () =>
+      mockPostMessage.mock.calls
+        .map((call) => JSON.parse(call[0]))
+        .find((msg) => msg.action === "scrollToPosition");
+    await waitFor(() => expect(findScrollToPosition()).toBeTruthy(), { timeout: 1000 });
+
+    // Found by its id alone and centred, with the last scroll position to
+    // fall back on when the page does not have the line.
+    expect(findScrollToPosition()).toMatchObject({
+      elementId: "9",
+      sequence: null,
+      fallback: { elementId: "element456", sequence: null },
+      center: true,
+    });
+  });
+
+  it("opens at a saved line in a bani never scrolled", async () => {
+    mockState.tukBookmarks = { 123: [{ elementId: "9", sequence: null }] };
+    mockPostMessage.mockClear();
+    render(<Reader navigation={mockNavigation} route={mockRoute} />);
+
+    await waitFor(
+      () =>
+        expect(
+          mockPostMessage.mock.calls
+            .map((call) => JSON.parse(call[0]))
+            .find((msg) => msg.action === "scrollToPosition")
+        ).toMatchObject({ elementId: "9" }),
+      { timeout: 1000 }
+    );
   });
 
   it("re-scrolls when fontSize changes", async () => {
@@ -1138,10 +1184,11 @@ describe("Reader", () => {
         });
       });
 
-    it("offers to bookmark the Tuk, with its Gurbani and translation", async () => {
+    it("saves the line as the bani's reading position at once, with its Gurbani and translation", async () => {
       const { getByTestId } = render(<Reader navigation={mockNavigation} route={mockRoute} />);
       await waitFor(() => expect(getByTestId("webview")).toBeTruthy());
 
+      mockDispatch.mockClear();
       longPress(getByTestId, {
         elementId: "9",
         sequence: "3",
@@ -1149,18 +1196,6 @@ describe("Reader", () => {
         translationText: "  Wonderful Lord ",
       });
 
-      expect(mockShowConfirm).toHaveBeenCalledTimes(1);
-      const dialog = mockShowConfirm.mock.calls[0][0];
-      expect(dialog).toMatchObject({
-        title: "TUK_BOOKMARK_ADD_TITLE",
-        message: "ਵਾਹਿਗੁਰੂ\nWonderful Lord",
-        cancelText: "cancel",
-        confirmText: "SAVE",
-        destructive: false,
-      });
-
-      mockDispatch.mockClear();
-      act(() => dialog.onConfirm());
       expect(mockDispatch).toHaveBeenCalledWith({
         type: "ADD_TUK_BOOKMARK",
         payload: expect.objectContaining({
@@ -1170,28 +1205,43 @@ describe("Reader", () => {
           tukText: "ਵਾਹਿਗੁਰੂ\nWonderful Lord",
         }),
       });
-      expect(mockShowInfoToast).toHaveBeenCalledWith("TUK_BOOKMARKED");
+      expect(mockShowInfoToast).toHaveBeenCalledWith("READING_POSITION_SAVED");
     });
 
-    it("offers to remove the bookmark of a Tuk already saved", async () => {
+    it("saves another line over the one saved before", async () => {
+      mockState.tukBookmarks = { 123: [{ elementId: "7", tukText: "ਸਤਿ" }] };
+      const { getByTestId } = render(<Reader navigation={mockNavigation} route={mockRoute} />);
+      await waitFor(() => expect(getByTestId("webview")).toBeTruthy());
+
+      mockDispatch.mockClear();
+      longPress(getByTestId, { elementId: "9", tukText: "ਵਾਹਿਗੁਰੂ" });
+
+      expect(mockDispatch).toHaveBeenCalledWith({
+        type: "ADD_TUK_BOOKMARK",
+        payload: expect.objectContaining({ baniId: "123", elementId: "9" }),
+      });
+      expect(mockDispatch).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: "REMOVE_TUK_BOOKMARK" })
+      );
+      expect(mockShowInfoToast).toHaveBeenCalledWith("READING_POSITION_SAVED");
+    });
+
+    it("removes the saved position when its own line is long-pressed again", async () => {
       mockState.tukBookmarks = { 123: [{ elementId: "9", tukText: "ਵਾਹਿਗੁਰੂ" }] };
       const { getByTestId } = render(<Reader navigation={mockNavigation} route={mockRoute} />);
       await waitFor(() => expect(getByTestId("webview")).toBeTruthy());
 
+      mockDispatch.mockClear();
       longPress(getByTestId, { elementId: "9", tukText: "ਵਾਹਿਗੁਰੂ" });
 
-      const dialog = mockShowConfirm.mock.calls[0][0];
-      expect(dialog).toMatchObject({
-        title: "TUK_BOOKMARK_REMOVE_TITLE",
-        confirmText: "delete",
-        destructive: true,
-      });
-      act(() => dialog.onConfirm());
       expect(mockDispatch).toHaveBeenCalledWith({
         type: "REMOVE_TUK_BOOKMARK",
         payload: { baniId: "123", elementId: "9" },
       });
-      expect(mockShowInfoToast).toHaveBeenCalledWith("TUK_BOOKMARK_REMOVED");
+      expect(mockDispatch).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: "ADD_TUK_BOOKMARK" })
+      );
+      expect(mockShowInfoToast).toHaveBeenCalledWith("READING_POSITION_REMOVED");
     });
 
     it.each(["android", "ios"])("does not vibrate on %s", async (os) => {
@@ -1219,7 +1269,7 @@ describe("Reader", () => {
           getByTestId("webview").props.onMessage({ nativeEvent: { data: "{not json" } });
         })
       ).not.toThrow();
-      expect(mockShowConfirm).not.toHaveBeenCalled();
+      expect(mockShowInfoToast).not.toHaveBeenCalled();
     });
   });
 
@@ -1443,64 +1493,176 @@ describe("Reader", () => {
       });
     });
 
-    it("files a long-pressed Tuk under the bani its line is in", async () => {
+    const savedInPothi = (savedPosition) => {
+      mockState.pothis = {
+        folders: [
+          {
+            id: "p1",
+            items: [
+              { id: "i2", type: "bani", baaniId: 2, title: "ਜਪੁ" },
+              { id: "i21", type: "bani", baaniId: 21, title: "ਰਹਰਾਸਿ" },
+            ],
+            savedPosition,
+          },
+        ],
+      };
+    };
+    const longPressInPothi = (getByTestId) =>
+      send(
+        getByTestId,
+        JSON.stringify({
+          type: "tukLongPress",
+          elementId: "2101",
+          baniId: "21",
+          sequence: "1",
+          tukText: "x",
+        })
+      );
+
+    it("saves a long-pressed line as the pothi's own reading position", async () => {
       const { getByTestId } = render(<Reader navigation={mockNavigation} route={pothiRoute} />);
       await waitFor(() => expect(getByTestId("webview")).toBeTruthy());
 
-      send(
-        getByTestId,
-        JSON.stringify({ type: "tukLongPress", elementId: "2101", baniId: "21", tukText: "x" })
-      );
-      const dialog = mockShowConfirm.mock.calls[0][0];
-      expect(dialog.title).toBe("TUK_BOOKMARK_ADD_TITLE");
-      act(() => dialog.onConfirm());
+      mockDispatch.mockClear();
+      longPressInPothi(getByTestId);
 
       expect(mockDispatch).toHaveBeenCalledWith({
-        type: "ADD_TUK_BOOKMARK",
-        payload: expect.objectContaining({ baniId: 21, baniTitle: "ਰਹਰਾਸਿ", elementId: "2101" }),
+        type: "SET_POTHI_SAVED_POSITION",
+        payload: {
+          id: "p1",
+          position: { baniId: 21, verseId: 2101, sequence: 1, savedAt: expect.any(Number) },
+        },
+      });
+      // The bani's own saved line is a separate thing, left alone.
+      expect(mockDispatch).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: "ADD_TUK_BOOKMARK" })
+      );
+      expect(mockShowInfoToast).toHaveBeenCalledWith("READING_POSITION_SAVED");
+    });
+
+    it("saves a different line over the pothi's saved one", async () => {
+      savedInPothi({ baniId: 2, verseId: 202, sequence: 2, savedAt: 1 });
+      const { getByTestId } = render(<Reader navigation={mockNavigation} route={pothiRoute} />);
+      await waitFor(() => expect(getByTestId("webview")).toBeTruthy());
+
+      mockDispatch.mockClear();
+      longPressInPothi(getByTestId);
+
+      expect(mockDispatch).toHaveBeenCalledWith({
+        type: "SET_POTHI_SAVED_POSITION",
+        payload: { id: "p1", position: expect.objectContaining({ baniId: 21, verseId: 2101 }) },
       });
     });
 
-    it("offers to remove a Tuk already saved under its bani", async () => {
+    it("removes the pothi's saved position when its line is long-pressed again", async () => {
+      savedInPothi({ baniId: 21, verseId: 2101, sequence: 1, savedAt: 1 });
+      // A bani's own saved line on the same line does not count in the pothi.
       mockState.tukBookmarks = { 21: [{ elementId: "2101" }] };
       const { getByTestId } = render(<Reader navigation={mockNavigation} route={pothiRoute} />);
       await waitFor(() => expect(getByTestId("webview")).toBeTruthy());
 
-      send(
-        getByTestId,
-        JSON.stringify({ type: "tukLongPress", elementId: "2101", baniId: "21", tukText: "x" })
-      );
-      const dialog = mockShowConfirm.mock.calls[0][0];
-      expect(dialog.title).toBe("TUK_BOOKMARK_REMOVE_TITLE");
-      act(() => dialog.onConfirm());
+      mockDispatch.mockClear();
+      longPressInPothi(getByTestId);
 
       expect(mockDispatch).toHaveBeenCalledWith({
-        type: "REMOVE_TUK_BOOKMARK",
-        payload: { baniId: 21, elementId: "2101" },
+        type: "SET_POTHI_SAVED_POSITION",
+        payload: { id: "p1", position: null },
       });
+      expect(mockDispatch).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: "REMOVE_TUK_BOOKMARK" })
+      );
+      expect(mockShowInfoToast).toHaveBeenCalledWith("READING_POSITION_REMOVED");
+    });
+
+    it("opens at the pothi's saved line, in its bani, wherever it was last scrolled", async () => {
+      savedInPothi({ baniId: 21, verseId: 2101, sequence: 1, savedAt: 1 });
+      mockState.savePosition = { "pothi-p1": { elementId: "202", sequence: null } };
+      mockPostMessage.mockClear();
+      render(<Reader navigation={mockNavigation} route={pothiRoute} />);
+
+      await waitFor(
+        () =>
+          expect(
+            mockPostMessage.mock.calls
+              .map((call) => JSON.parse(call[0]))
+              .find((msg) => msg.action === "scrollToPosition")
+          ).toMatchObject({
+            elementId: "2101",
+            sequence: null,
+            fallback: { elementId: "202", sequence: null },
+          }),
+        { timeout: 1000 }
+      );
+      expect(currentBanis()).toEqual([21]);
     });
 
     it("ignores a long press on a line outside every bani of the pothi", async () => {
       const { getByTestId } = render(<Reader navigation={mockNavigation} route={pothiRoute} />);
       await waitFor(() => expect(getByTestId("webview")).toBeTruthy());
 
+      mockDispatch.mockClear();
       send(getByTestId, JSON.stringify({ type: "tukLongPress", elementId: "9", tukText: "x" }));
-      expect(mockShowConfirm).not.toHaveBeenCalled();
+      expect(mockDispatch).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: "SET_POTHI_SAVED_POSITION" })
+      );
+      expect(mockShowInfoToast).not.toHaveBeenCalled();
     });
 
-    it("marks the saved Tuks of every bani in the pothi, and no others", async () => {
-      mockState.tukBookmarks = {
-        2: [{ elementId: "201" }],
-        21: [{ elementId: "2101" }],
-        5: [{ elementId: "9" }],
-      };
+    it("opens where it was last scrolled once the saved line's bani is gone from it", async () => {
+      // The model drops a position whose bani left the pothi; this is what is
+      // left on the pothi then.
+      savedInPothi(null);
+      mockState.savePosition = { "pothi-p1": { elementId: "202", sequence: null } };
+      mockPostMessage.mockClear();
+      render(<Reader navigation={mockNavigation} route={pothiRoute} />);
+
+      await waitFor(
+        () =>
+          expect(
+            mockPostMessage.mock.calls
+              .map((call) => JSON.parse(call[0]))
+              .find((msg) => msg.action === "scrollToPosition")
+          ).toMatchObject({ elementId: "202", fallback: null }),
+        { timeout: 1000 }
+      );
+    });
+
+    it("with no saved line of its own, opens where it was last scrolled, not at a bani's", async () => {
+      mockState.savePosition = { "pothi-p1": { elementId: "202", sequence: null } };
+      mockState.tukBookmarks = { 21: [{ elementId: "2101" }] };
+      mockPostMessage.mockClear();
+      render(<Reader navigation={mockNavigation} route={pothiRoute} />);
+
+      await waitFor(
+        () =>
+          expect(
+            mockPostMessage.mock.calls
+              .map((call) => JSON.parse(call[0]))
+              .find((msg) => msg.action === "scrollToPosition")
+          ).toMatchObject({ elementId: "202" }),
+        { timeout: 1000 }
+      );
+    });
+
+    it("marks only the pothi's own saved line", async () => {
+      savedInPothi({ baniId: 21, verseId: 2101, sequence: 1, savedAt: 1 });
+      mockState.tukBookmarks = { 2: [{ elementId: "201" }] };
       const { getByTestId } = render(<Reader navigation={mockNavigation} route={pothiRoute} />);
       await waitFor(() => expect(getByTestId("webview")).toBeTruthy());
 
       await waitFor(() =>
-        expect(mockPostMessage).toHaveBeenCalledWith(
-          JSON.stringify({ bookmarkedTuks: ["201", "2101"] })
-        )
+        expect(mockPostMessage).toHaveBeenCalledWith(JSON.stringify({ bookmarkedTuks: ["2101"] }))
+      );
+      expect(mockPostMessage).not.toHaveBeenCalledWith(JSON.stringify({ bookmarkedTuks: ["201"] }));
+    });
+
+    it("marks no line in a pothi with no saved position of its own", async () => {
+      mockState.tukBookmarks = { 2: [{ elementId: "201" }], 21: [{ elementId: "2101" }] };
+      const { getByTestId } = render(<Reader navigation={mockNavigation} route={pothiRoute} />);
+      await waitFor(() => expect(getByTestId("webview")).toBeTruthy());
+
+      await waitFor(() =>
+        expect(mockPostMessage).toHaveBeenCalledWith(JSON.stringify({ bookmarkedTuks: [] }))
       );
     });
   });

@@ -183,19 +183,16 @@ const bookmarkSequenceString = createReducer(null, {
   [actionTypes.SET_BOOKMARK_SEQUENCE_STRING]: (state, action) => action.value,
 });
 
-// User-saved individual Bani Tuk bookmarks, keyed by baniId: { [baniId]: [{ elementId, sequence, tukText, baniId, baniTitle, savedAt }] }
+// Each bani's saved reading position: the one line (Tuk) the reader long-pressed,
+// which the bani opens at. Keyed by baniId, as a one-item list:
+// { [baniId]: [{ elementId, sequence, tukText, baniId, baniTitle, savedAt }] }
 const tukBookmarks = (state = {}, action) => {
   switch (action.type) {
     case actionTypes.ADD_TUK_BOOKMARK: {
       const item = action.payload;
       if (!item || !item.baniId || !item.elementId) return state;
-      const key = String(item.baniId);
-      const existing = Array.isArray(state[key]) ? state[key] : [];
-      const filtered = existing.filter((b) => String(b.elementId) !== String(item.elementId));
-      return {
-        ...state,
-        [key]: [item, ...filtered],
-      };
+      // Saving a line replaces the line saved before it.
+      return { ...state, [String(item.baniId)]: [item] };
     }
     case actionTypes.REMOVE_TUK_BOOKMARK: {
       const { baniId, elementId } = action.payload || {};
@@ -926,6 +923,8 @@ const pothis = createReducer(pothiModel.emptyPothis(), {
     pothiModel.removeBani(state, action.payload.id, action.payload.baaniId),
   [actionTypes.SET_POTHI_ORDER]: (state, action) => pothiModel.setOrder(state, action.value),
   [actionTypes.TOGGLE_POTHI_PIN]: (state, action) => pothiModel.togglePin(state, action.value),
+  [actionTypes.SET_POTHI_SAVED_POSITION]: (state, action) =>
+    pothiModel.setSavedPosition(state, action.payload.id, action.payload.position),
   [actionTypes.SEED_DEFAULT_POTHIS]: (state, action) =>
     pothiModel.seedDefaults(state, action.value ?? []),
   [actionTypes.MERGE_REMOTE_POTHIS]: (state, action) =>

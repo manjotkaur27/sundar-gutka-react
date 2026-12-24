@@ -1,6 +1,7 @@
 import { withAlpha } from "@theme/colorUtils";
 import { navy, vishraam } from "@theme/palette";
 import { light as lightColors, dark as darkColors } from "@theme/semanticColors";
+import { deriveSavedLine } from "../derive";
 
 // The complete default record for a reading theme, built FROM the app's own
 // semantic colours.
@@ -197,6 +198,9 @@ const createAppBase = (c, mode) => ({
   // Dark keeps `accentSubtle` untouched: it was never the broken one. Nothing
   // else in the app reads `highlight`, so this moves the sung-line wash alone.
   highlight: { color: mode === "dark" ? c.accentSubtle : withAlpha(navy[400], 0.45) },
+
+  // The line saved as the reading position, from the Gurbani ink above.
+  savedLine: deriveSavedLine(c.textPrimary),
 
   // Reading marks, whose meaning does not change with the theme — so the two
   // bases keep the fixed palette values the Reader uses now. Only a designed

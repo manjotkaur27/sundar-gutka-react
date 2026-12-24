@@ -4,6 +4,25 @@ import { contrastRatio, AA_CONTRAST as AA } from "./contrast";
 // WCAG's floor for a control or a meaningful outline, as opposed to text.
 const UI_CONTRAST = 3;
 
+/**
+ * The line saved as the reading position, all from the Gurbani ink so the mark
+ * belongs to the text it marks on every ground:
+ *
+ *   tint       a faint wash of the ink behind the line
+ *   mark       the bar beside the line, or the ring round a wrapped verse
+ *   pressTint  the stronger wash while the long press is held
+ *   pressMark  the ring while the long press is held
+ *
+ * The washes are translucent so the Gurbani stays readable on them; the
+ * contrast guard measures it against them composited over the ground.
+ */
+export const deriveSavedLine = (ink) => ({
+  tint: withAlpha(ink, 0.14),
+  mark: ink,
+  pressTint: withAlpha(ink, 0.24),
+  pressMark: withAlpha(ink, 0.5),
+});
+
 // How far a card has to sit off the page to read as a card.
 //
 // Both app themes use the same step — light mode puts white on a recessed grey,
@@ -274,6 +293,8 @@ const deriveFromPalette = (palette, mode) => {
     // enlarged line lifts off the page without hiding the Gurbani on it — the
     // contrast guard measures the ink against this COMPOSITED over the ground.
     highlight: { color: withAlpha(accent, 0.12) },
+
+    savedLine: deriveSavedLine(ink),
 
     scrollbar: { thumb: withAlpha(accent, 0.45), track: "transparent", width: 4 },
 

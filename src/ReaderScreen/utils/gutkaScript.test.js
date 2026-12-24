@@ -250,6 +250,63 @@ describe("sync-scroll enlargement (paragraph mode)", () => {
   });
 });
 
+describe("opening at a saved position", () => {
+  it("opens at a saved verse inside a paragraph, not the paragraph's top", () => {
+    document.body.innerHTML = PARAGRAPH_MODE_HTML;
+    send({ action: "scrollToPosition", elementId: "203", sequence: "3" });
+
+    expect(scrolledTo).toEqual([document.querySelector('.pline[data-id="203"]')]);
+  });
+
+  it("opens at a row by its own id in line mode", () => {
+    send({ action: "scrollToPosition", elementId: "102" });
+
+    expect(scrolledTo).toEqual([document.getElementById("102")]);
+  });
+
+  it("goes to the last scroll position when the page does not have the saved line", () => {
+    send({ action: "scrollToPosition", elementId: "999", fallback: { elementId: "102" } });
+
+    expect(scrolledTo).toEqual([document.getElementById("102")]);
+  });
+
+  it("goes to the last scroll position by its place when its id is not on the page", () => {
+    send({
+      action: "scrollToPosition",
+      elementId: "999",
+      fallback: { elementId: "gone", sequence: "2" },
+    });
+
+    expect(scrolledTo).toEqual([document.getElementById("102")]);
+  });
+
+  it("centres a saved line, as a tapped bookmark is", () => {
+    send({ action: "scrollToPosition", elementId: "102", center: true, topInset: 100 });
+
+    expect(scrolledTo).toEqual([document.getElementById("102")]);
+    expect(scrollOptions).toEqual([expect.objectContaining({ block: "center" })]);
+  });
+
+  it("puts the last scroll position at the top when the page does not have the saved line", () => {
+    send({
+      action: "scrollToPosition",
+      elementId: "999",
+      center: true,
+      fallback: { elementId: "102" },
+    });
+
+    expect(scrolledTo).toEqual([document.getElementById("102")]);
+    expect(scrollOptions).toEqual([expect.objectContaining({ block: "start" })]);
+  });
+
+  it("keeps the room for the bottom bar in place before it scrolls", () => {
+    document.body.style.paddingBottom = "";
+    send({ action: "scrollToPosition", elementId: "102", center: true, bottomInset: 150 });
+
+    expect(document.body.style.paddingBottom).toBe("150px");
+  });
+});
+
 // Auto-scroll rate. The slider runs 1-100 and maps onto px/s through fixed
 // points, straight between them. This pins the points, so a "make it faster"
 // change is deliberate rather than a side effect.

@@ -9,7 +9,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
-import { shallowEqual, useDispatch, useSelector, useStore } from "react-redux";
+import { useDispatch, useSelector, useStore } from "react-redux";
 import { bottomNavInset } from "@theme/components";
 import { useReaderTheme } from "@theme/reader";
 import PropTypes from "prop-types";
@@ -34,7 +34,6 @@ import {
   useThemedStyles,
   StatusBarComponent,
   useBackHandler,
-  showConfirm,
   showInfoToast,
   STRINGS,
   trackScrollProgress,
@@ -232,25 +231,12 @@ const Reader = ({ navigation, route }) => {
   // Where the reading position is kept: under the bani, or for a pothi read
   // whole, under the pothi — one place on one long page.
   const positionKey = readingPothi ? `pothi-${readingPothi.id}` : id;
-  // The saved Tuks of every bani on the page, by bani. Each bani's list keeps
-  // its identity until that bani's Tuks change, so the Reader re-renders only
-  // for the banis it shows.
-  const tukBaniKeys = useMemo(
-    () => (readingPothi ? readingPothi.banis.map((bani) => String(bani.id)) : [String(id)]),
-    [readingPothi, id]
+  // The line saved as the bani's reading position (a one-item list). A pothi
+  // read as one page has its own, kept on the pothi, so it shows only that.
+  const savedTuks = useSelector((state) =>
+    readingPothi ? NO_TUKS : state.tukBookmarks?.[String(id)] ?? NO_TUKS
   );
-  const tukLists = useSelector(
-    (state) => tukBaniKeys.map((baniKey) => state.tukBookmarks?.[baniKey] ?? NO_TUKS),
-    shallowEqual
-  );
-  const savedTuksByBani = useMemo(
-    () => new Map(tukBaniKeys.map((baniKey, index) => [baniKey, tukLists[index]])),
-    [tukBaniKeys, tukLists]
-  );
-  const savedTuks = useMemo(
-    () => (tukLists.length === 1 ? tukLists[0] : tukLists.flat()),
-    [tukLists]
-  );
+  const pothiSavedPosition = (readingPothi && storedPothi?.savedPosition) || null;
   // The player is up: the bani's, or for a pothi read whole, the pothi's.
   const isAudioActive = isAudioFeatureOn && isAudio;
   const pothiIndex = Array.isArray(pothiBanis)
@@ -310,9 +296,45 @@ const Reader = ({ navigation, route }) => {
     }
     return { elementId: null, sequence: null };
   };
-  const initialSaved = readSavedPosition(store.getState().savePosition?.[positionKey]);
+  // Where a bani, or a pothi read as one page, opens: the line the reader saved
+  // there with a long press, else where they last scrolled to.
+  //
+  // A saved line is found by its verse id alone — ids hold across Bani Length
+  // and paragraph mode, while a line's place number does not, and could land
+  // on the wrong line. If the page does not have that line, the last scroll
+  // position (`fallback`) takes over. A pothi's saved line also names its
+  // bani, so the pothi opens in that bani. A saved line opens in the middle of
+  // the screen (`center`), clear of the header and the bottom bar.
+  const readOpeningPosition = (state, key) => {
+    const lastScrolled = readSavedPosition(state.savePosition?.[key]);
+    let saved = null;
+    if (readingPothi) {
+      const folder = (state.pothis?.folders ?? []).find((f) => f.id === readingPothi.id);
+      if (folder?.savedPosition) {
+        saved = { elementId: folder.savedPosition.verseId, baniId: folder.savedPosition.baniId };
+      }
+    } else {
+      const savedLine = state.tukBookmarks?.[String(key)]?.[0];
+      if (savedLine) saved = { elementId: savedLine.elementId, baniId: null };
+    }
+    if (!saved) return { ...lastScrolled, baniId: null, fallback: null, center: false };
+    return {
+      elementId: String(saved.elementId),
+      sequence: null,
+      baniId: saved.baniId,
+      fallback: lastScrolled.elementId || lastScrolled.sequence ? lastScrolled : null,
+      center: true,
+    };
+  };
+  const initialSaved = readOpeningPosition(store.getState(), positionKey);
   const currentElementIdRef = useRef(initialSaved.elementId);
   const currentSequenceRef = useRef(initialSaved.sequence);
+  // While the page is still at its saved line: the pothi bani that line is in,
+  // and where to go instead if the page does not have it. Cleared once the
+  // reader moves.
+  const openingBaniRef = useRef(initialSaved.baniId);
+  const restoreFallbackRef = useRef(initialSaved.fallback);
+  const centerSavedLineRef = useRef(initialSaved.center);
 
   const dispatch = useDispatch();
   // Opened from the audio player's notification (rootNavigation's
@@ -647,6 +669,11 @@ const Reader = ({ navigation, route }) => {
   // A pothi bani's Previous / Next buttons stand above the nav, so while they
   // show, their height and the gap under them are reserved too.
   const pothiNavReserve = showPothiNav && pothiNavHeight > 0 ? pothiNavHeight + theme.space.sm : 0;
+  // Also sent with each position restore, which runs before webViewLoadTick:
+  // without it the page is short by the inset then, and a line near the end
+  // cannot scroll as far up as it should.
+  const bottomInsetRef = useRef(0);
+  bottomInsetRef.current = navChromeHeight + pothiNavReserve;
   useEffect(() => {
     if (!webViewRef.current) return;
     webViewRef.current.postMessage(
@@ -743,6 +770,9 @@ const Reader = ({ navigation, route }) => {
           topInset: headerOverlayHeightRef.current,
           elementId: currentElementIdRef.current,
           sequence: currentSequenceRef.current,
+          fallback: restoreFallbackRef.current,
+          center: centerSavedLineRef.current,
+          bottomInset: bottomInsetRef.current,
         };
         webViewRef.current.postMessage(JSON.stringify(scrollMessage));
       }
@@ -832,6 +862,9 @@ const Reader = ({ navigation, route }) => {
       // were on before opening Bookmarks.
       currentElementIdRef.current = elementId;
       currentSequenceRef.current = null;
+      openingBaniRef.current = null;
+      restoreFallbackRef.current = null;
+      centerSavedLineRef.current = false;
       dispatch(actions.setPosition(elementId, positionKey, null));
     },
     [dispatch, positionKey, shabad]
@@ -886,6 +919,11 @@ const Reader = ({ navigation, route }) => {
   useEffect(() => {
     if (!readingPothi || shabad.length === 0 || pothiBaniKeyRef.current !== null) return;
     const savedId = currentElementIdRef.current;
+    const openingBani = openingBaniRef.current;
+    if (openingBani !== null && pothiBaniByKey.has(String(openingBani))) {
+      enterPothiBani(String(openingBani));
+      return;
+    }
     let start = String(readingPothi.banis[0].id);
     const savedIndex =
       savedId == null ? -1 : shabad.findIndex((row) => String(row.id) === String(savedId));
@@ -896,7 +934,7 @@ const Reader = ({ navigation, route }) => {
       }
     }
     enterPothiBani(start);
-  }, [readingPothi, shabad, enterPothiBani]);
+  }, [readingPothi, shabad, enterPothiBani, pothiBaniByKey]);
 
   useReadingSession({
     baniId: sessionBani ? sessionBani.id : null,
@@ -926,20 +964,17 @@ const Reader = ({ navigation, route }) => {
     };
   }, [saveScrollPosition]);
 
-  // Load the saved position of the bani on screen, whenever that bani changes
-  // (a pothi's Previous / Next swaps it in place). A bani never read, or read
-  // to the end, starts from the top.
+  // Load the opening position of the bani on screen, whenever that bani
+  // changes (a pothi's Previous / Next swaps it in place). A bani never read,
+  // or read to the end, with no saved line, starts from the top.
   useEffect(() => {
     reachedEndRef.current = false;
-    const saved = positionKey ? store.getState().savePosition?.[positionKey] : null;
-    if (!saved || (typeof saved === "number" && saved > 0.9)) {
-      currentElementIdRef.current = null;
-      currentSequenceRef.current = null;
-      return;
-    }
-    const { elementId, sequence } = readSavedPosition(saved);
-    currentElementIdRef.current = elementId;
-    currentSequenceRef.current = sequence;
+    const opening = readOpeningPosition(store.getState(), positionKey);
+    currentElementIdRef.current = opening.elementId;
+    currentSequenceRef.current = opening.sequence;
+    openingBaniRef.current = opening.baniId;
+    restoreFallbackRef.current = opening.fallback;
+    centerSavedLineRef.current = opening.center;
   }, [positionKey, store]);
 
   const handleBackPress = useCallback(() => {
@@ -996,55 +1031,57 @@ const Reader = ({ navigation, route }) => {
     [id, title, titleUni]
   );
 
-  // A long press on a line (gutkaScript) offers to bookmark that Tuk, or to
-  // remove the bookmark it already has. On a pothi's page the Tuk is filed
-  // under the bani the line is in, exactly as if that bani had been opened on
-  // its own.
+  // A long press on a line (gutkaScript) saves it as the reading position,
+  // replacing the line saved before; a long press on the saved line removes
+  // it. A single bani keeps one; a pothi read as one page keeps its own, on the
+  // pothi, apart from its banis' — and it is always a line of one of its banis.
   const handleTukLongPress = useCallback(
     ({ elementId, baniId, sequence, tukText, translationText }) => {
-      const pothiBani = readingPothi ? pothiBaniByKey.get(String(baniId)) : null;
-      if (readingPothi && !pothiBani) return;
-      const tukBaniId = pothiBani ? pothiBani.id : id;
-      const tukBaniTitle = pothiBani
-        ? pothiBani.titleUni || convertToUnicode(pothiBani.title || "")
-        : titleText || titleUni || title;
-      const baniTuks = savedTuksByBani.get(String(tukBaniId)) ?? NO_TUKS;
-      const isSaved = baniTuks.some((b) => String(b.elementId) === String(elementId));
+      if (readingPothi) {
+        const pothiBani = pothiBaniByKey.get(String(baniId));
+        if (!pothiBani) return;
+        const position = {
+          baniId: Number(pothiBani.id),
+          verseId: Number(elementId),
+          sequence: Number(sequence) || null,
+          savedAt: Date.now(),
+        };
+        const isSaved =
+          pothiSavedPosition?.baniId === position.baniId &&
+          pothiSavedPosition?.verseId === position.verseId;
+        dispatch(actions.setPothiSavedPosition(readingPothi.id, isSaved ? null : position));
+        showInfoToast(isSaved ? STRINGS.READING_POSITION_REMOVED : STRINGS.READING_POSITION_SAVED);
+        return;
+      }
+      const tukBaniTitle = titleText || titleUni || title;
+      const isSaved = savedTuks.some((b) => String(b.elementId) === String(elementId));
       const rawGurbani = tukText || "";
       const gurbani =
         baniFontFace !== constant.BALOO_PAAJI ? convertToUnicode(rawGurbani) : rawGurbani;
       const subText = translationText ? translationText.trim() : "";
       const preview = subText ? `${gurbani}\n${subText}` : gurbani;
-      showConfirm({
-        title: isSaved ? STRINGS.TUK_BOOKMARK_REMOVE_TITLE : STRINGS.TUK_BOOKMARK_ADD_TITLE,
-        message: preview,
-        cancelText: STRINGS.cancel,
-        confirmText: isSaved ? STRINGS.delete : STRINGS.SAVE,
-        destructive: isSaved,
-        onConfirm: () => {
-          if (isSaved) {
-            dispatch(actions.removeTukBookmark(tukBaniId, elementId));
-            showInfoToast(STRINGS.TUK_BOOKMARK_REMOVED);
-            return;
-          }
-          dispatch(
-            actions.addTukBookmark({
-              baniId: tukBaniId,
-              baniTitle: tukBaniTitle,
-              elementId,
-              sequence: sequence || null,
-              tukText: preview,
-              savedAt: Date.now(),
-            })
-          );
-          showInfoToast(STRINGS.TUK_BOOKMARKED);
-        },
-      });
+      if (isSaved) {
+        dispatch(actions.removeTukBookmark(id, elementId));
+        showInfoToast(STRINGS.READING_POSITION_REMOVED);
+        return;
+      }
+      dispatch(
+        actions.addTukBookmark({
+          baniId: id,
+          baniTitle: tukBaniTitle,
+          elementId,
+          sequence: sequence || null,
+          tukText: preview,
+          savedAt: Date.now(),
+        })
+      );
+      showInfoToast(STRINGS.READING_POSITION_SAVED);
     },
     [
       readingPothi,
       pothiBaniByKey,
-      savedTuksByBani,
+      pothiSavedPosition,
+      savedTuks,
       baniFontFace,
       dispatch,
       id,
@@ -1145,6 +1182,9 @@ const Reader = ({ navigation, route }) => {
         // saveScrollPosition() reads these refs and dispatches on blur/unmount/background/debounce.
         const payload = data.split("scroll-elementId-")[1];
         const [rawElementId, seqPart] = payload.split("|seq-");
+        openingBaniRef.current = null;
+        restoreFallbackRef.current = null;
+        centerSavedLineRef.current = false;
         if (!rawElementId || rawElementId === "null") {
           currentElementIdRef.current = null;
           currentSequenceRef.current = null;
@@ -1233,9 +1273,11 @@ const Reader = ({ navigation, route }) => {
 
   const syncBookmarkedTuksToWebView = useCallback(() => {
     if (!webViewRef.current?.postMessage) return;
-    const savedIds = savedTuks.map((b) => String(b.elementId));
+    const savedIds = pothiSavedPosition
+      ? [String(pothiSavedPosition.verseId)]
+      : savedTuks.map((b) => String(b.elementId));
     webViewRef.current.postMessage(JSON.stringify({ bookmarkedTuks: savedIds }));
-  }, [savedTuks]);
+  }, [savedTuks, pothiSavedPosition]);
 
   useEffect(() => {
     if (viewLoaded) {
@@ -1252,6 +1294,9 @@ const Reader = ({ navigation, route }) => {
         topInset: headerOverlayHeightRef.current,
         elementId: currentElementIdRef.current,
         sequence: currentSequenceRef.current,
+        fallback: restoreFallbackRef.current,
+        center: centerSavedLineRef.current,
+        bottomInset: bottomInsetRef.current,
       };
       webViewRef.current.postMessage(JSON.stringify(scrollMessage));
     }
