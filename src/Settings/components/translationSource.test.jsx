@@ -35,7 +35,7 @@ const SOURCES = [
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockState = { translationSource: "banidb" };
+  mockState = { translationSource: "banidb", isEnglishTranslation: true };
 });
 
 it("lists legacy then v2 and shows the current choice", () => {
@@ -47,10 +47,35 @@ it("lists legacy then v2 and shows the current choice", () => {
 });
 
 it("stores the picked source through setTranslationSource", () => {
-  mockState = { translationSource: "banidbV2" };
+  mockState = { translationSource: "banidbV2", isEnglishTranslation: true };
   render(<TranslationSourceComponent />);
   const sheet = mockSheet.mock.calls.at(-1)[0];
   expect(sheet.value).toBe("banidbV2");
   expect(sheet.actionConstant).toEqual(SOURCES);
   expect(sheet.action).toBe(setTranslationSource);
+});
+
+it("hides the row and its sheet while every translation is off", () => {
+  mockState = {
+    translationSource: "banidbV2",
+    isEnglishTranslation: false,
+    isPunjabiTranslation: false,
+    isSpanishTranslation: false,
+    isHindiTranslation: false,
+  };
+  const screen = render(<TranslationSourceComponent />);
+  expect(mockListItem).not.toHaveBeenCalled();
+  expect(mockSheet).not.toHaveBeenCalled();
+  expect(screen.toJSON()).toBeNull();
+});
+
+it.each([
+  "isEnglishTranslation",
+  "isPunjabiTranslation",
+  "isSpanishTranslation",
+  "isHindiTranslation",
+])("shows the row while only %s is on", (key) => {
+  mockState = { translationSource: "banidb", [key]: true };
+  render(<TranslationSourceComponent />);
+  expect(mockListItem).toHaveBeenCalled();
 });
