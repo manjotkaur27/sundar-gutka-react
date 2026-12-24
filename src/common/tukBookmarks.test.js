@@ -14,8 +14,8 @@ const toggleNanakshahiCalendar = (value) => ({
   value,
 });
 
-// Saved Tuks, keyed by bani: { [baniId]: [{ elementId, tukText, … }] }, the
-// newest first.
+// Each bani's saved reading position, keyed by bani:
+// { [baniId]: [{ elementId, tukText, … }] }, one line per bani.
 const reduce = (actions, state = rootReducer(undefined, { type: "@@INIT" })) =>
   actions.reduce((s, a) => rootReducer(s, a), state);
 
@@ -26,38 +26,38 @@ describe("tukBookmarks", () => {
     expect(reduce([]).tukBookmarks).toEqual({});
   });
 
-  it("files a Tuk under its bani, newest first", () => {
-    const { tukBookmarks } = reduce([addTukBookmark(tuk(1, "a")), addTukBookmark(tuk(1, "b"))]);
-    expect(tukBookmarks["1"].map((b) => b.elementId)).toEqual(["b", "a"]);
+  it("files a line under its bani", () => {
+    const { tukBookmarks } = reduce([addTukBookmark(tuk(1, "a"))]);
+    expect(tukBookmarks["1"].map((b) => b.elementId)).toEqual(["a"]);
   });
 
-  it("keeps one entry per line, moving a re-saved line to the front", () => {
+  it("replaces the bani's saved line with the newly saved one", () => {
+    const { tukBookmarks } = reduce([addTukBookmark(tuk(1, "a")), addTukBookmark(tuk(1, "b"))]);
+    expect(tukBookmarks["1"].map((b) => b.elementId)).toEqual(["b"]);
+  });
+
+  it("takes a re-saved line's new copy", () => {
     const { tukBookmarks } = reduce([
       addTukBookmark(tuk(1, "a", "old")),
-      addTukBookmark(tuk(1, "b")),
       addTukBookmark(tuk(1, "a", "new")),
     ]);
-    expect(tukBookmarks["1"].map((b) => b.elementId)).toEqual(["a", "b"]);
+    expect(tukBookmarks["1"]).toHaveLength(1);
     expect(tukBookmarks["1"][0].tukText).toBe("new");
   });
 
-  it("keeps each bani's Tuks apart", () => {
+  it("keeps each bani's saved line apart", () => {
     const { tukBookmarks } = reduce([addTukBookmark(tuk(1, "a")), addTukBookmark(tuk(2, "a"))]);
     expect(Object.keys(tukBookmarks).sort()).toEqual(["1", "2"]);
   });
 
-  it("removes one Tuk, matching ids whether stored as number or string", () => {
-    const { tukBookmarks } = reduce([
-      addTukBookmark(tuk(1, 7)),
-      addTukBookmark(tuk(1, 8)),
-      removeTukBookmark("1", "7"),
-    ]);
-    expect(tukBookmarks["1"].map((b) => b.elementId)).toEqual([8]);
+  it("removes the saved line, matching ids whether stored as number or string", () => {
+    const { tukBookmarks } = reduce([addTukBookmark(tuk(1, 7)), removeTukBookmark("1", "7")]);
+    expect(tukBookmarks).toEqual({});
   });
 
-  it("drops the bani's key once its last Tuk goes", () => {
-    const { tukBookmarks } = reduce([addTukBookmark(tuk(1, "a")), removeTukBookmark(1, "a")]);
-    expect(tukBookmarks).toEqual({});
+  it("leaves the saved line when asked to remove a different one", () => {
+    const { tukBookmarks } = reduce([addTukBookmark(tuk(1, 8)), removeTukBookmark(1, 7)]);
+    expect(tukBookmarks["1"].map((b) => b.elementId)).toEqual([8]);
   });
 
   it.each([

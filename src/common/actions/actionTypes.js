@@ -146,6 +146,8 @@ export const ADD_BANI_TO_POTHI = "ADD_BANI_TO_POTHI";
 export const REMOVE_BANI_FROM_POTHI = "REMOVE_BANI_FROM_POTHI";
 export const SET_POTHI_ORDER = "SET_POTHI_ORDER";
 export const TOGGLE_POTHI_PIN = "TOGGLE_POTHI_PIN";
+// The line a pothi read as one page opens at — one per pothi.
+export const SET_POTHI_SAVED_POSITION = "SET_POTHI_SAVED_POSITION";
 // Seeded once: Morning + Evening Nitnem. Tracked so a user who deletes them
 // does not find them back on the next launch.
 export const SEED_DEFAULT_POTHIS = "SEED_DEFAULT_POTHIS";

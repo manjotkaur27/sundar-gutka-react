@@ -124,6 +124,37 @@ describe("contrast guard", () => {
   });
 });
 
+// The saved reading position is marked on every theme, so the mark has to be
+// visible and the Gurbani under it still readable — on the served themes too.
+describe("saved reading position mark", () => {
+  const UI_CONTRAST = 3;
+
+  Object.values(DESIGNED_BY_ID).forEach((theme) => {
+    const { savedLine, background } = theme;
+    const gurbani = theme.text.gurbani.color;
+
+    it(`${theme.id}: the Gurbani stays readable on the saved line's tint`, () => {
+      [savedLine.tint, savedLine.pressTint].forEach((wash) => {
+        const composited = flattenColor(wash, background.color);
+        expect(contrastRatio(gurbani, composited)).toBeGreaterThanOrEqual(AA_CONTRAST);
+      });
+    });
+
+    it(`${theme.id}: the bar beside the saved line stands out from the page`, () => {
+      expect(contrastRatio(savedLine.mark, background.color)).toBeGreaterThanOrEqual(UI_CONTRAST);
+    });
+
+    it(`${theme.id}: the mark is drawn from the Gurbani ink`, () => {
+      expect(savedLine).toEqual({
+        tint: withAlpha(gurbani, 0.14),
+        mark: gurbani,
+        pressTint: withAlpha(gurbani, 0.24),
+        pressMark: withAlpha(gurbani, 0.5),
+      });
+    });
+  });
+});
+
 describe("defineReaderTheme", () => {
   it("inherits the whole base when a record overrides nothing", () => {
     const bare = READER_THEMES_BY_ID.light;

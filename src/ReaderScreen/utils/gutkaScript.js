@@ -787,8 +787,15 @@ ${listener}.addEventListener(
     if (message.hasOwnProperty("action") && message.action === "scrollToPosition") {
       let element = null;
       if (message.elementId) {
-        element = document.getElementById(String(message.elementId));
+        const restoreId = String(message.elementId);
+        // In paragraph mode a saved line is a verse inside a paragraph; its
+        // .pline span carries the row ID, so the page opens at that verse.
+        element = document.getElementById(restoreId)
+               || document.querySelector('.pline[data-id="' + restoreId + '"]');
       }
+      // Only the saved line itself is centred; a fallback below is where the
+      // reader last scrolled to, and goes back to the top of the screen.
+      const centerOnElement = Boolean(message.center && element);
       // Fallback: locate by sequence so toggling paragraph mode mid-read
       // still restores position even though DOM ids changed.
       if (!element && message.sequence) {
@@ -798,22 +805,44 @@ ${listener}.addEventListener(
                  || document.querySelector('[data-sequence="' + seq + '"]');
         }
       }
+      // A saved line this page does not have (its bani's length changed, say):
+      // where the reader last scrolled to takes over.
+      const fallback = message.fallback;
+      if (!element && fallback && fallback.elementId) {
+        element = document.getElementById(String(fallback.elementId));
+      }
+      if (!element && fallback && fallback.sequence) {
+        const fallbackSeq = parseInt(fallback.sequence, 10);
+        if (Number.isInteger(fallbackSeq) && fallbackSeq > 0) {
+          element = document.querySelector('[data-sequences*="|' + fallbackSeq + '|"]')
+                 || document.querySelector('[data-sequence="' + fallbackSeq + '"]');
+        }
+      }
       if (element) {
         // Programmatic position-restore — suppress the show/hide nav toggle
         // AND (separately) the scroll-progress completion tracking, since this
         // jump reflects a PREVIOUS session's position, not genuine reading now.
         syncScrollUntil = Date.now() + 700;
         restoreScrollUntil = Date.now() + 700;
+        // The room kept below the last line for the bottom bar (see
+        // setBottomInset), in place before measuring so a line near the end
+        // can scroll as far up as it will once the page has settled.
+        var restoreInset = parseFloat(message.bottomInset);
+        if (!isNaN(restoreInset) && restoreInset >= 0) {
+          document.body.style.paddingBottom = restoreInset + "px";
+        }
+        // A saved line is centred, clear of the header and bottom bar, as a
+        // tapped bookmark is (see the bookmark message above).
         element.scrollIntoView({
           behavior: "auto",
-          block: "start",
+          block: centerOnElement ? "center" : "start",
           inline: "nearest"
         });
         // The header FLOATS over the page, so "top of the viewport" is behind it.
         // Without this the restored line landed underneath the header and the
         // only way to see it was to scroll back up — which is what made a bani
         // look like it had opened part-scrolled.
-        if (message.topInset) {
+        if (!centerOnElement && message.topInset) {
           window.scrollBy(0, -message.topInset);
         }
         // The normal scroll-progress report above is suppressed during

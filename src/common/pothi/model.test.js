@@ -27,6 +27,7 @@ import {
   renamePothi,
   seedDefaults,
   setOrder,
+  setSavedPosition,
   SOURCE,
   toUpsertBody,
   togglePin,
@@ -61,6 +62,7 @@ describe("createPothi", () => {
       updatedAt: 5,
       isPublic: false,
       pinned: false,
+      savedPosition: null,
     });
   });
 
@@ -162,6 +164,75 @@ describe("adding and removing banis", () => {
     const s = addBani(seed(["a"]), "a", item(1), 5000);
     expect(s.folders[0].updatedAt).toBe(5000);
     expect(addBani(s, "a", item(1), 9000).folders[0].updatedAt).toBe(5000);
+  });
+});
+
+describe("the saved reading position", () => {
+  const position = (baniId, verseId, extra = {}) => ({
+    baniId,
+    verseId,
+    sequence: 3,
+    savedAt: 100,
+    ...extra,
+  });
+  const withBanis = () => [2, 21].reduce((s, id) => addBani(s, "a", item(id), 1000), seed(["a"]));
+
+  it("saves one line per pothi, replacing the one before", () => {
+    let s = setSavedPosition(withBanis(), "a", position(2, 42), 2000);
+    s = setSavedPosition(s, "a", position(21, 2101), 3000);
+    expect(s.folders[0].savedPosition).toEqual(position(21, 2101));
+    // A change to sync: the folder's clock moves.
+    expect(s.folders[0].updatedAt).toBe(3000);
+  });
+
+  it("clears with null", () => {
+    const s = setSavedPosition(withBanis(), "a", position(2, 42));
+    expect(setSavedPosition(s, "a", null).folders[0].savedPosition).toBeNull();
+  });
+
+  it("returns the SAME state when there is nothing to clear", () => {
+    const s = withBanis();
+    expect(setSavedPosition(s, "a", null)).toBe(s);
+  });
+
+  it("refuses a line of a bani the pothi does not hold, or a bad line", () => {
+    const s = withBanis();
+    expect(setSavedPosition(s, "a", position(5, 9))).toBe(s);
+    expect(setSavedPosition(s, "a", position(2, 0))).toBe(s);
+    expect(setSavedPosition(s, "nope", position(2, 42))).toBe(s);
+  });
+
+  it("goes when its bani is removed from the pothi", () => {
+    const s = setSavedPosition(withBanis(), "a", position(21, 2101));
+    expect(removeBani(s, "a", 21).folders[0].savedPosition).toBeNull();
+  });
+
+  it("stays when a different bani is removed", () => {
+    const s = setSavedPosition(withBanis(), "a", position(21, 2101));
+    expect(removeBani(s, "a", 2).folders[0].savedPosition).toEqual(position(21, 2101));
+  });
+
+  it("is sent up with the pothi", () => {
+    const s = setSavedPosition(withBanis(), "a", position(2, 42));
+    expect(toUpsertBody(s).folders[0].savedPosition).toEqual(position(2, 42));
+  });
+
+  it("comes down from the account, and is dropped when its bani is not in the pothi", () => {
+    const remote = (savedPosition) => ({
+      ...createPothi({ id: "r", name: "r", items: [item(2)], now: 5000 }),
+      savedPosition,
+    });
+    expect(mergeRemote(emptyPothis(), [remote(position(2, 42))]).folders[0].savedPosition).toEqual(
+      position(2, 42)
+    );
+    expect(
+      mergeRemote(emptyPothis(), [remote(position(21, 2101))]).folders[0].savedPosition
+    ).toBeNull();
+  });
+
+  it("reads an older saved state with no field as none", () => {
+    const old = { folders: [{ id: "a", name: "a", items: [item(2)] }] };
+    expect(reconcile(old).folders[0].savedPosition).toBeNull();
   });
 });
 
@@ -287,7 +358,17 @@ describe("toUpsertBody", () => {
     const body = toUpsertBody({ ...seed(["a"]), seededDefaults: true, lastSyncedAt: "x" });
     expect(body.seededDefaults).toBeUndefined();
     expect(body.lastSyncedAt).toBeUndefined();
-    const wire = ["id", "name", "source", "items", "createdAt", "updatedAt", "isPublic", "pinned"];
+    const wire = [
+      "id",
+      "name",
+      "source",
+      "items",
+      "createdAt",
+      "updatedAt",
+      "isPublic",
+      "pinned",
+      "savedPosition",
+    ];
     Object.keys(body.folders[0]).forEach((key) => expect(wire).toContain(key));
   });
 });

@@ -233,7 +233,26 @@ export const createPothi = ({ id = makeId(), name, items = [], now = Date.now() 
   // another Khalis client is not silently un-shared by this one syncing.
   isPublic: false,
   pinned: false,
+  savedPosition: null,
 });
+
+/**
+ * A pothi's saved reading position — the line its whole-page read opens at —
+ * cleaned up, or null. It must be a line of one of the pothi's banis: a
+ * position whose bani is no longer in the pothi goes with that bani.
+ */
+const cleanSavedPosition = (position, items) => {
+  if (!position || typeof position !== "object") return null;
+  const { baniId, verseId, sequence, savedAt } = position;
+  if (!isBaniItem({ baaniId: baniId }) || !Number.isInteger(verseId) || verseId < 1) return null;
+  if (!items.some((item) => isBaniItem(item) && item.baaniId === baniId)) return null;
+  return {
+    baniId,
+    verseId,
+    sequence: Number.isInteger(sequence) && sequence > 0 ? sequence : null,
+    savedAt: Number.isFinite(savedAt) ? savedAt : 0,
+  };
+};
 
 const indexOf = (state, id) => state.folders.findIndex((folder) => folder.id === id);
 
@@ -302,7 +321,28 @@ export const removeBani = (state, id, baaniId, now = Date.now()) => {
   if (!isBaniItem({ baaniId })) return state;
   const folder = state.folders[indexOf(state, id)];
   if (!folder || !folder.items.some((item) => item.baaniId === baaniId)) return state;
-  return patch(state, id, { items: folder.items.filter((i) => i.baaniId !== baaniId) }, now);
+  const items = folder.items.filter((i) => i.baaniId !== baaniId);
+  // The saved reading position goes with the bani it is in.
+  return patch(
+    state,
+    id,
+    { items, savedPosition: cleanSavedPosition(folder.savedPosition, items) },
+    now
+  );
+};
+
+/**
+ * Saves the line a whole-pothi read opens at — one per pothi, replacing the
+ * one before — or clears it with `null`. Returns the SAME state when nothing
+ * changes or the line is not in one of the pothi's banis.
+ */
+export const setSavedPosition = (state, id, position, now = Date.now()) => {
+  const folder = state.folders[indexOf(state, id)];
+  if (!folder) return state;
+  const next = position === null ? null : cleanSavedPosition(position, folder.items);
+  if (position !== null && !next) return state;
+  if (!next && !folder.savedPosition) return state;
+  return patch(state, id, { savedPosition: next }, now);
 };
 
 /**
@@ -437,6 +477,7 @@ export const reconcile = (persisted) => {
         updatedAt: Number.isFinite(folder.updatedAt) ? folder.updatedAt : Date.now(),
         isPublic: Boolean(folder.isPublic),
         pinned: Boolean(folder.pinned),
+        savedPosition: cleanSavedPosition(folder.savedPosition, items),
       };
     });
   const deduped = dropExactDuplicates(folders);

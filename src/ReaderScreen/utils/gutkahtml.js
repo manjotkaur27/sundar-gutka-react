@@ -1,5 +1,4 @@
 import { Image, Platform } from "react-native";
-import { withAlpha } from "@theme/colorUtils";
 import { placementCss } from "@theme/reader/pictureLayout";
 import { constant } from "@common";
 import script from "./gutkaScript";
@@ -204,6 +203,10 @@ const htmlTemplate = (
       --transliteration: ${readerTheme.text.transliteration.color};
       --teeka: ${readerTheme.text.teeka.color};
       --highlight: ${readerTheme.highlight.color};
+      --saved-line-tint: ${readerTheme.savedLine.tint};
+      --saved-line-mark: ${readerTheme.savedLine.mark};
+      --saved-line-press-tint: ${readerTheme.savedLine.pressTint};
+      --saved-line-press-mark: ${readerTheme.savedLine.pressMark};
       --vishraam-main: ${readerTheme.vishraam.main};
       --vishraam-yamki: ${readerTheme.vishraam.yamki};
       --vishraam-main-grad: ${readerTheme.vishraam.mainGradient ?? readerTheme.vishraam.main};
@@ -323,11 +326,12 @@ const htmlTemplate = (
       border-radius: 8px;
       transition: background-color 160ms ease, box-shadow 160ms ease;
     }
-    /* A saved Tuk: a tint behind the line and a bar beside it. The bar is drawn
-       outside the line's box, so marking a line never moves its text. */
+    /* The saved reading position: a tint behind the line and a bar beside it,
+       both from the theme's savedLine role. The bar is drawn outside the line's
+       box, so marking a line never moves its text. */
     .text-item.tuk-bookmarked {
       position: relative;
-      background-color: ${withAlpha(readerTheme.text.gurbani.color, 0.14)};
+      background-color: var(--saved-line-tint);
     }
     .text-item.tuk-bookmarked::before {
       content: "";
@@ -337,14 +341,14 @@ const htmlTemplate = (
       left: -6px;
       width: 3px;
       border-radius: 2px;
-      background-color: var(--gurbani);
+      background-color: var(--saved-line-mark);
     }
     /* A saved verse inside a paragraph is an inline span that may wrap, so a
        bar beside a box cannot mark it: each wrapped fragment gets the tint and
-       a ring in the Gurbani colour, which takes no layout space. */
+       a ring in the mark colour, which takes no layout space. */
     .pline.tuk-bookmarked {
-      background-color: ${withAlpha(readerTheme.text.gurbani.color, 0.14)};
-      box-shadow: 0 0 0 1px var(--gurbani);
+      background-color: var(--saved-line-tint);
+      box-shadow: 0 0 0 1px var(--saved-line-mark);
     }
     .pline.tuk-bookmarked,
     .pline.tuk-pressing {
@@ -354,8 +358,8 @@ const htmlTemplate = (
     }
     .text-item.tuk-pressing,
     .pline.tuk-pressing {
-      background-color: ${withAlpha(readerTheme.text.gurbani.color, 0.24)};
-      box-shadow: 0 0 0 1px ${withAlpha(readerTheme.text.gurbani.color, 0.5)};
+      background-color: var(--saved-line-press-tint);
+      box-shadow: 0 0 0 1px var(--saved-line-press-mark);
     }
     .center{
       text-align:center

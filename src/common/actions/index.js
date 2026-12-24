@@ -633,6 +633,11 @@ export const togglePothiPin = (id) => {
   return { type: actionTypes.TOGGLE_POTHI_PIN, value: id };
 };
 
+export const setPothiSavedPosition = (id, position) => {
+  // position: { baniId, verseId, sequence, savedAt }, or null to clear it
+  return { type: actionTypes.SET_POTHI_SAVED_POSITION, payload: { id, position } };
+};
+
 export const seedDefaultPothis = (pothis) => {
   // pothis: the array from pothi/defaults buildDefaultPothis()
   return { type: actionTypes.SEED_DEFAULT_POTHIS, value: pothis };

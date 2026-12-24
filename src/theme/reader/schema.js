@@ -55,6 +55,8 @@ const ALLOWED_SHAPE = {
     teeka: { color: true },
   },
   highlight: { color: true },
+  // The line saved as the reading position. See deriveSavedLine in derive.js.
+  savedLine: { tint: true, mark: true, pressTint: true, pressMark: true },
   // Reading marks. The GRADIENT vishraam option is a separate pair, because a
   // colour that reads correctly as a solid glyph can be too weak as the far end
   // of a fade. Unset, each falls back to its solid counterpart.
