@@ -867,7 +867,24 @@ describe("Reader", () => {
           mockPostMessage.mock.calls
             .map((call) => JSON.parse(call[0]))
             .find((msg) => msg.action === "scrollToPosition")
-        ).toMatchObject({ elementId: "9" }),
+        ).toMatchObject({ elementId: "9", fallback: null }),
+      { timeout: 1000 }
+    );
+  });
+
+  it("tells the page a bani read to the end was left off at its end", async () => {
+    mockState.savePosition = { 123: { elementId: null, sequence: null } };
+    mockState.tukBookmarks = { 123: [{ elementId: "9", sequence: null }] };
+    mockPostMessage.mockClear();
+    render(<Reader navigation={mockNavigation} route={mockRoute} />);
+
+    await waitFor(
+      () =>
+        expect(
+          mockPostMessage.mock.calls
+            .map((call) => JSON.parse(call[0]))
+            .find((msg) => msg.action === "scrollToPosition")
+        ).toMatchObject({ elementId: "9", fallback: { atEnd: true }, center: true }),
       { timeout: 1000 }
     );
   });
@@ -1574,7 +1591,7 @@ describe("Reader", () => {
       expect(mockShowInfoToast).toHaveBeenCalledWith("READING_POSITION_REMOVED");
     });
 
-    it("opens at the pothi's saved line, in its bani, wherever it was last scrolled", async () => {
+    it("opens at the pothi's saved line, in its bani, when last scrolled in an earlier one", async () => {
       savedInPothi({ baniId: 21, verseId: 2101, sequence: 1, savedAt: 1 });
       mockState.savePosition = { "pothi-p1": { elementId: "202", sequence: null } };
       mockPostMessage.mockClear();
@@ -1594,6 +1611,22 @@ describe("Reader", () => {
         { timeout: 1000 }
       );
       expect(currentBanis()).toEqual([21]);
+    });
+
+    it("starts in a later bani it was last scrolled in, never in the saved line's", async () => {
+      savedInPothi({ baniId: 2, verseId: 202, sequence: 2, savedAt: 1 });
+      mockState.savePosition = { "pothi-p1": { elementId: "2101", sequence: null } };
+      render(<Reader navigation={mockNavigation} route={pothiRoute} />);
+
+      await waitFor(() => expect(currentBanis()).toEqual([21]));
+    });
+
+    it("starts in its last bani when it was read to the end", async () => {
+      savedInPothi({ baniId: 2, verseId: 202, sequence: 2, savedAt: 1 });
+      mockState.savePosition = { "pothi-p1": { elementId: null, sequence: null } };
+      render(<Reader navigation={mockNavigation} route={pothiRoute} />);
+
+      await waitFor(() => expect(currentBanis()).toEqual([21]));
     });
 
     it("ignores a long press on a line outside every bani of the pothi", async () => {

@@ -299,6 +299,173 @@ describe("opening at a saved position", () => {
     expect(scrollOptions).toEqual([expect.objectContaining({ block: "start" })]);
   });
 
+  describe("a saved line and where the reader left off", () => {
+    it("opens where the reader left off when that is below the saved line", () => {
+      window.scrollBy = jest.fn();
+      send({
+        action: "scrollToPosition",
+        elementId: "101",
+        center: true,
+        topInset: 100,
+        fallback: { elementId: "102" },
+      });
+
+      expect(scrolledTo).toEqual([document.getElementById("102")]);
+      expect(scrollOptions).toEqual([expect.objectContaining({ block: "start" })]);
+      expect(window.scrollBy).toHaveBeenCalledWith(0, -100);
+    });
+
+    it("finds a place below the saved line by its sequence when its id is gone", () => {
+      send({
+        action: "scrollToPosition",
+        elementId: "101",
+        center: true,
+        fallback: { elementId: "gone", sequence: "2" },
+      });
+
+      expect(scrolledTo).toEqual([document.getElementById("102")]);
+      expect(scrollOptions).toEqual([expect.objectContaining({ block: "start" })]);
+    });
+
+    it("opens scrolled to the end when the reader read to the end past the saved line", () => {
+      window.scrollTo = jest.fn();
+      send({
+        action: "scrollToPosition",
+        elementId: "101",
+        center: true,
+        topInset: 100,
+        fallback: { atEnd: true },
+      });
+
+      expect(scrolledTo).toEqual([]);
+      expect(window.scrollTo).toHaveBeenCalledWith(0, document.documentElement.scrollHeight);
+    });
+
+    it("centres a saved last line when the reader read to the end", () => {
+      send({
+        action: "scrollToPosition",
+        elementId: "102",
+        center: true,
+        fallback: { atEnd: true },
+      });
+
+      expect(scrolledTo).toEqual([document.getElementById("102")]);
+      expect(scrollOptions).toEqual([expect.objectContaining({ block: "center" })]);
+    });
+
+    it("centres the saved line when the reader left off above it", () => {
+      send({
+        action: "scrollToPosition",
+        elementId: "102",
+        center: true,
+        fallback: { elementId: "101" },
+      });
+
+      expect(scrolledTo).toEqual([document.getElementById("102")]);
+      expect(scrollOptions).toEqual([expect.objectContaining({ block: "center" })]);
+    });
+
+    it("centres the saved line when the reader left off on it", () => {
+      send({
+        action: "scrollToPosition",
+        elementId: "102",
+        center: true,
+        fallback: { elementId: "102" },
+      });
+
+      expect(scrolledTo).toEqual([document.getElementById("102")]);
+      expect(scrollOptions).toEqual([expect.objectContaining({ block: "center" })]);
+    });
+
+    it("centres a saved verse when the reader left off on the paragraph holding it", () => {
+      document.body.innerHTML = PARAGRAPH_MODE_HTML;
+      send({
+        action: "scrollToPosition",
+        elementId: "203",
+        center: true,
+        fallback: { elementId: "201" },
+      });
+
+      expect(scrolledTo).toEqual([document.querySelector('.pline[data-id="203"]')]);
+      expect(scrollOptions).toEqual([expect.objectContaining({ block: "center" })]);
+    });
+
+    it("opens in a later pothi bani the reader scrolled on into", () => {
+      document.body.innerHTML = `
+        <div class="pothi-bani" data-bani="1"><div id="301" class="text-item">a</div></div>
+        <div class="pothi-bani" data-bani="2"><div id="401" class="text-item">b</div></div>`;
+      send({
+        action: "scrollToPosition",
+        elementId: "301",
+        center: true,
+        fallback: { elementId: "401" },
+      });
+
+      expect(scrolledTo).toEqual([document.getElementById("401")]);
+      expect(scrollOptions).toEqual([expect.objectContaining({ block: "start" })]);
+    });
+
+    it("centres the saved line in a later pothi bani over a place in an earlier one", () => {
+      document.body.innerHTML = `
+        <div class="pothi-bani" data-bani="1"><div id="301" class="text-item">a</div></div>
+        <div class="pothi-bani" data-bani="2"><div id="401" class="text-item">b</div></div>`;
+      send({
+        action: "scrollToPosition",
+        elementId: "401",
+        center: true,
+        fallback: { elementId: "301" },
+      });
+
+      expect(scrolledTo).toEqual([document.getElementById("401")]);
+      expect(scrollOptions).toEqual([expect.objectContaining({ block: "center" })]);
+    });
+  });
+
+  describe("the position reported after opening", () => {
+    // jsdom has no layout: every line measures at the top, so a re-measure
+    // reports the first line. A page taller than the screen keeps it off the end.
+    const fireScroll = () => (window.onscroll || document.onscroll)(new Event("scroll"));
+    const lastReport = () =>
+      window.ReactNativeWebView.postMessage.mock.calls
+        .map(([data]) => data)
+        .filter((data) => String(data).startsWith("scroll-elementId-"))
+        .pop();
+
+    beforeEach(() => {
+      Object.defineProperty(document.documentElement, "scrollHeight", {
+        configurable: true,
+        value: 10000,
+      });
+      window.ReactNativeWebView.postMessage.mockClear();
+    });
+
+    afterEach(() => {
+      delete document.documentElement.scrollHeight;
+    });
+
+    it("reports the line it opened at, not the line above it", () => {
+      send({ action: "scrollToPosition", elementId: "102", topInset: 100 });
+      fireScroll();
+
+      expect(lastReport()).toBe("scroll-elementId-102|seq-2");
+    });
+
+    it("measures again once the opening jump has settled", () => {
+      send({ action: "scrollToPosition", elementId: "102", topInset: 100 });
+      jest.advanceTimersByTime(800);
+      fireScroll();
+
+      expect(lastReport()).toBe("scroll-elementId-101|seq-1");
+    });
+
+    it("reports the line above a centred saved line, as measured", () => {
+      send({ action: "scrollToPosition", elementId: "102", center: true });
+      fireScroll();
+
+      expect(lastReport()).toBe("scroll-elementId-101|seq-1");
+    });
+  });
+
   it("keeps the room for the bottom bar in place before it scrolls", () => {
     document.body.style.paddingBottom = "";
     send({ action: "scrollToPosition", elementId: "102", center: true, bottomInset: 150 });

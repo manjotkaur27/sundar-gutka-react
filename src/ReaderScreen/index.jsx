@@ -299,7 +299,11 @@ const Reader = ({ navigation, route }) => {
     return { elementId: null, sequence: null };
   };
   // Where a bani, or a pothi read as one page, opens: the line the reader saved
-  // there with a long press, else where they last scrolled to.
+  // there with a long press, else where they last scrolled to. Both go to the
+  // page with a saved line, and the page opens at whichever is further down
+  // (see scrollToPosition in gutkaScript). Read to the end, the reader left
+  // off at the end (`atEnd`); with no saved line that page starts again from
+  // the top.
   //
   // A saved line is found by its verse id alone — ids hold across Bani Length
   // and paragraph mode, while a line's place number does not, and could land
@@ -308,7 +312,8 @@ const Reader = ({ navigation, route }) => {
   // bani, so the pothi opens in that bani. A saved line opens in the middle of
   // the screen (`center`), clear of the header and the bottom bar.
   const readOpeningPosition = (state, key) => {
-    const lastScrolled = readSavedPosition(state.savePosition?.[key]);
+    const stored = state.savePosition?.[key];
+    const lastScrolled = readSavedPosition(stored);
     let saved = null;
     if (readingPothi) {
       const folder = (state.pothis?.folders ?? []).find((f) => f.id === readingPothi.id);
@@ -320,11 +325,15 @@ const Reader = ({ navigation, route }) => {
       if (savedLine) saved = { elementId: savedLine.elementId, baniId: null };
     }
     if (!saved) return { ...lastScrolled, baniId: null, fallback: null, center: false };
+    // Reaching the end stores a position with no line in it (saveScrollPosition).
+    let fallback = null;
+    if (lastScrolled.elementId || lastScrolled.sequence) fallback = lastScrolled;
+    else if (stored && typeof stored === "object") fallback = { atEnd: true };
     return {
       elementId: String(saved.elementId),
       sequence: null,
       baniId: saved.baniId,
-      fallback: lastScrolled.elementId || lastScrolled.sequence ? lastScrolled : null,
+      fallback,
       center: true,
     };
   };
@@ -916,27 +925,36 @@ const Reader = ({ navigation, route }) => {
     [pothiOrder]
   );
 
-  // Once the pothi has loaded, reading starts in the bani holding the saved
-  // position, or in the first bani. After that the page reports each move.
+  // Once the pothi has loaded, reading starts in the bani the page opens in:
+  // the bani holding the saved position, or holding where the reader last
+  // scrolled to, or the first bani. After that the page reports each move.
   useEffect(() => {
     if (!readingPothi || shabad.length === 0 || pothiBaniKeyRef.current !== null) return;
-    const savedId = currentElementIdRef.current;
+    // The bani a row of the pothi's page belongs to, or null if it has no such row.
+    const baniOfRow = (rowId) => {
+      const rowIndex =
+        rowId == null ? -1 : shabad.findIndex((row) => String(row.id) === String(rowId));
+      for (let index = rowIndex; index >= 0; index -= 1) {
+        if (shabad[index].pothiBaniStart) return String(shabad[index].pothiBaniId);
+      }
+      return null;
+    };
     const openingBani = openingBaniRef.current;
     if (openingBani !== null && pothiBaniByKey.has(String(openingBani))) {
-      enterPothiBani(String(openingBani));
+      // The page opens where the reader left off instead of the saved line
+      // when that is further down, so a later bani they left off in is where
+      // reading starts. Entering the saved line's bani first would credit it
+      // as read on the way past.
+      const leftOff = restoreFallbackRef.current;
+      const leftOffRow = leftOff?.atEnd ? shabad[shabad.length - 1].id : leftOff?.elementId;
+      const leftOffBani = baniOfRow(leftOffRow);
+      const leftOffLater =
+        leftOffBani !== null && pothiOrder.get(leftOffBani) > pothiOrder.get(String(openingBani));
+      enterPothiBani(leftOffLater ? leftOffBani : String(openingBani));
       return;
     }
-    let start = String(readingPothi.banis[0].id);
-    const savedIndex =
-      savedId == null ? -1 : shabad.findIndex((row) => String(row.id) === String(savedId));
-    for (let index = savedIndex; index >= 0; index -= 1) {
-      if (shabad[index].pothiBaniStart) {
-        start = String(shabad[index].pothiBaniId);
-        break;
-      }
-    }
-    enterPothiBani(start);
-  }, [readingPothi, shabad, enterPothiBani, pothiBaniByKey]);
+    enterPothiBani(baniOfRow(currentElementIdRef.current) ?? String(readingPothi.banis[0].id));
+  }, [readingPothi, shabad, enterPothiBani, pothiBaniByKey, pothiOrder]);
 
   useReadingSession({
     baniId: sessionBani ? sessionBani.id : null,

@@ -54,6 +54,13 @@ let syncScrollUntil = 0;
 // previously-saved position on load/refocus), whereas audio sync-scroll must.
 let restoreScrollUntil = 0;
 
+// The line a "resume where you left off" jump put at the top, and until when
+// its own scroll reports that line. The jump puts the line below the header,
+// while a scroll reports the line nearest the very top of the screen — under
+// the header, usually the line above. Reporting that saved the position one
+// line higher on every open.
+let restoredLine = { id: null, until: 0 };
+
 // Whether the page was last seen resting at the very top or the very end of
 // the bani. Arriving at either edge brings the bars back ("edge"), once per
 // arrival: this is what makes it an arrival rather than every tick spent there.
@@ -206,7 +213,9 @@ const scrollFunc=(e)=> {
   // Report topmost element on both manual and auto-scroll so read context
   // survives background/terminate mid-auto-scroll. The 300ms throttle above
   // keeps this off the 60fps RAF hot path during auto-scroll.
-  const elementId = reflowing ? null : getTopmostElementId();
+  const reportRestoredLine = restoredLine.id !== null && Date.now() <= restoredLine.until;
+  let elementId = null;
+  if (!reflowing) elementId = reportRestoredLine ? restoredLine.id : getTopmostElementId();
   const topEl = elementId ? document.getElementById(String(elementId)) : null;
   if (topEl) {
     // WHERE on screen that line sits, so a rotation can put it back in the
@@ -793,9 +802,39 @@ ${listener}.addEventListener(
         element = document.getElementById(restoreId)
                || document.querySelector('.pline[data-id="' + restoreId + '"]');
       }
-      // Only the saved line itself is centred; a fallback below is where the
-      // reader last scrolled to, and goes back to the top of the screen.
-      const centerOnElement = Boolean(message.center && element);
+      // Where the reader last scrolled to, sent with a saved line.
+      const fallback = message.fallback;
+      let fallbackElement = null;
+      if (fallback && fallback.elementId) {
+        fallbackElement = document.getElementById(String(fallback.elementId));
+      }
+      if (!fallbackElement && fallback && fallback.sequence) {
+        const fallbackSeq = parseInt(fallback.sequence, 10);
+        if (Number.isInteger(fallbackSeq) && fallbackSeq > 0) {
+          fallbackElement = document.querySelector('[data-sequences*="|' + fallbackSeq + '|"]')
+                 || document.querySelector('[data-sequence="' + fallbackSeq + '"]');
+        }
+      }
+      // Read to the end: the reader left off at the page's last line, and the
+      // page opens scrolled right to its end.
+      const fallbackAtEnd = Boolean(!fallbackElement && fallback && fallback.atEnd);
+      if (fallbackAtEnd) {
+        const lines = document.querySelectorAll(".text-item[id]");
+        fallbackElement = lines.length ? lines[lines.length - 1] : null;
+      }
+      // The saved line opens only if the reader left off above it. Left off
+      // further down, the page opens where they were, as it does with no saved
+      // line. A paragraph holding the saved line counts as above it.
+      let leftOffBelow = false;
+      if (message.center && element && fallbackElement) {
+        const relation = element.compareDocumentPosition(fallbackElement);
+        leftOffBelow = Boolean(relation & Node.DOCUMENT_POSITION_FOLLOWING)
+          && !(relation & Node.DOCUMENT_POSITION_CONTAINED_BY);
+      }
+      if (leftOffBelow) element = fallbackElement;
+      // Only the saved line itself is centred; the reader's own place goes
+      // back to the top of the screen.
+      const centerOnElement = Boolean(message.center && element && !leftOffBelow);
       // Fallback: locate by sequence so toggling paragraph mode mid-read
       // still restores position even though DOM ids changed.
       if (!element && message.sequence) {
@@ -807,17 +846,7 @@ ${listener}.addEventListener(
       }
       // A saved line this page does not have (its bani's length changed, say):
       // where the reader last scrolled to takes over.
-      const fallback = message.fallback;
-      if (!element && fallback && fallback.elementId) {
-        element = document.getElementById(String(fallback.elementId));
-      }
-      if (!element && fallback && fallback.sequence) {
-        const fallbackSeq = parseInt(fallback.sequence, 10);
-        if (Number.isInteger(fallbackSeq) && fallbackSeq > 0) {
-          element = document.querySelector('[data-sequences*="|' + fallbackSeq + '|"]')
-                 || document.querySelector('[data-sequence="' + fallbackSeq + '"]');
-        }
-      }
+      if (!element) element = fallbackElement;
       if (element) {
         // Programmatic position-restore — suppress the show/hide nav toggle
         // AND (separately) the scroll-progress completion tracking, since this
@@ -831,19 +860,32 @@ ${listener}.addEventListener(
         if (!isNaN(restoreInset) && restoreInset >= 0) {
           document.body.style.paddingBottom = restoreInset + "px";
         }
-        // A saved line is centred, clear of the header and bottom bar, as a
-        // tapped bookmark is (see the bookmark message above).
-        element.scrollIntoView({
-          behavior: "auto",
-          block: centerOnElement ? "center" : "start",
-          inline: "nearest"
-        });
-        // The header FLOATS over the page, so "top of the viewport" is behind it.
-        // Without this the restored line landed underneath the header and the
-        // only way to see it was to scroll back up — which is what made a bani
-        // look like it had opened part-scrolled.
-        if (!centerOnElement && message.topInset) {
-          window.scrollBy(0, -message.topInset);
+        const openAtEnd = fallbackAtEnd && !centerOnElement && element === fallbackElement;
+        // A line put at the top is reported as it is, not re-measured (see
+        // restoredLine). A centred saved line is reported as measured: the line
+        // at the top then is above it, which keeps the saved line in charge.
+        // The end is measured too, so it is reported as the end again.
+        const restoredRow = !centerOnElement && !openAtEnd && element.closest
+          ? element.closest(".text-item[id]")
+          : null;
+        restoredLine = { id: restoredRow ? restoredRow.id : null, until: Date.now() + 700 };
+        if (openAtEnd) {
+          window.scrollTo(0, document.documentElement.scrollHeight);
+        } else {
+          // A saved line is centred, clear of the header and bottom bar, as a
+          // tapped bookmark is (see the bookmark message above).
+          element.scrollIntoView({
+            behavior: "auto",
+            block: centerOnElement ? "center" : "start",
+            inline: "nearest"
+          });
+          // The header FLOATS over the page, so "top of the viewport" is behind it.
+          // Without this the restored line landed underneath the header and the
+          // only way to see it was to scroll back up — which is what made a bani
+          // look like it had opened part-scrolled.
+          if (!centerOnElement && message.topInset) {
+            window.scrollBy(0, -message.topInset);
+          }
         }
         // The normal scroll-progress report above is suppressed during
         // restoreScrollUntil (a restore isn't genuine reading), which also leaves

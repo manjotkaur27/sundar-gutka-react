@@ -25,7 +25,9 @@ const useListeningSession = ({
   // repeated pause/resume rounds once, at save, instead of on every segment.
   const bucketsRef = useRef({});
   const playStartRef = useRef(null);
-  const hasTrackedStartRef = useRef(false);
+  // The bani the start event was last sent for: once per bani listened to, so a
+  // pothi playing from bani to bani reports each one.
+  const startTrackedForRef = useRef(null);
 
   // Closes the segment currently playing and files it under the day(s) it
   // covered. Safe to call when nothing is playing.
@@ -52,27 +54,31 @@ const useListeningSession = ({
     artistNameRef.current = artistName;
   }, [artistName]);
 
-  // Accumulate wall-clock time while isPlaying = true; fire analytics on first play
-  useEffect(() => {
-    if (isPlaying) {
-      if (!hasTrackedStartRef.current) {
-        hasTrackedStartRef.current = true;
-        logMessage(
-          `audio_play: id=${currentPlayingIdRef.current ?? "unknown"} artist=${
-            artistIdRef.current ?? "unknown"
-          }`
-        );
-        trackAudioStarted(
-          currentPlayingIdRef.current ?? null,
-          baniTitle ?? null,
-          artistNameRef.current ?? null
-        ).catch(() => {});
-      }
-      playStartRef.current = Date.now();
-    } else {
-      closeSegment();
+  // Opens a segment of play; fires analytics on the first play of this bani.
+  const startSegment = useCallback(() => {
+    if (startTrackedForRef.current?.baniId !== baniId) {
+      startTrackedForRef.current = { baniId };
+      logMessage(
+        `audio_play: id=${currentPlayingIdRef.current ?? "unknown"} artist=${
+          artistIdRef.current ?? "unknown"
+        }`
+      );
+      trackAudioStarted(
+        currentPlayingIdRef.current ?? null,
+        baniTitle ?? null,
+        artistNameRef.current ?? null
+      ).catch(() => {});
     }
-  }, [isPlaying, closeSegment]);
+    playStartRef.current = Date.now();
+  }, [baniId, baniTitle]);
+
+  // Accumulate wall-clock time while isPlaying = true. Playing on into another
+  // bani (a pothi's next one) re-runs this after the save below has filed the
+  // time so far under the last bani, so the listen goes on under the new one.
+  useEffect(() => {
+    if (isPlaying) startSegment();
+    else closeSegment();
+  }, [isPlaying, startSegment, closeSegment]);
 
   // Synchronous — flushes accumulated time and queues DB work; returns instantly.
   const saveSession = useCallback(() => {
