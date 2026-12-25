@@ -4,6 +4,7 @@ import TrackPlayer from "react-native-track-player";
 import { useDispatch, useSelector } from "react-redux";
 import { useIsFocused } from "@react-navigation/native";
 import PropTypes from "prop-types";
+import useListeningSession from "@common/hooks/useListeningSession";
 import { clearNowPlaying, setNowPlaying } from "@common/nowPlaying";
 import { baniName } from "@common/reminders/title";
 import { actions } from "@common";
@@ -110,6 +111,18 @@ const PothiReaderAudio = ({
     player.seekSync,
     currentEntry?.baniId ?? null
   );
+
+  // Listening time is the bani player's record, kept per bani: each bani of
+  // the pothi is credited with the time its own recording played.
+  const playingBani = currentEntry ? banis[player.currentEntryIndex] : null;
+  useListeningSession({
+    baniId: currentEntry?.baniId ?? null,
+    baniTitle: playingBani ? baniName(playingBani) : null,
+    isPlaying: player.isPlaying,
+    currentPlayingId: currentEntry?.track?.id ?? null,
+    artistId: currentEntry?.track?.artistID ?? null,
+    artistName: currentEntry?.track?.displayName ?? null,
+  });
 
   // Opened with Play (or from the notification) the player is up from the
   // start; opened with Read, it is not, whatever the last bani left behind.

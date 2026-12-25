@@ -4,6 +4,7 @@ import React from "react";
 
 import { act, render, waitFor } from "@testing-library/react-native";
 
+import useListeningSession from "@common/hooks/useListeningSession";
 import { nowPlayingFor } from "@common/nowPlaying";
 
 import requestBaniAudio from "../../ReaderScreen/components/AudioPlayer/utils/requestBaniAudio";
@@ -39,11 +40,16 @@ jest.mock("../../ReaderScreen/components/AudioPlayer/hooks", () => ({
   useAudioSyncScroll: jest.fn(),
 }));
 jest.mock("../../ReaderScreen/components/AudioPlayer/utils/requestBaniAudio", () => jest.fn());
+// The listening record is covered by its own suite.
+jest.mock("@common/hooks/useListeningSession", () => jest.fn());
 jest.mock("../audio/pothiPlaylist", () => ({
   buildPothiPlaylist: ({ baniIds }) =>
     baniIds.map((baniId) => ({
       baniId,
-      track: baniId === 9 ? null : { id: `t${baniId}`, lyricsUrl: "l" },
+      track:
+        baniId === 9
+          ? null
+          : { id: `t${baniId}`, lyricsUrl: "l", artistID: 7, displayName: "Bhai A" },
     })),
   queueIdFor: (entry) => `${entry.baniId}:${entry.track ? entry.track.id : "ting"}`,
   resumePointFor: (entries, saved) => (saved ? { saved } : null),
@@ -190,6 +196,26 @@ describe("the bani player's audio rules", () => {
     screen.unmount();
     expect(mockDispatch).toHaveBeenCalledWith(saved);
     expect(mockPlayer.close).not.toHaveBeenCalled();
+  });
+
+  it("records the listening time against the bani playing", () => {
+    mockPlayer = { ...mockPlayer, isActive: true, isPlaying: true, currentEntryIndex: 2 };
+    const { rerender } = mount();
+    expect(useListeningSession).toHaveBeenLastCalledWith({
+      baniId: 4,
+      baniTitle: "ਬਾਣੀ 4",
+      isPlaying: true,
+      currentPlayingId: "t4",
+      artistId: 7,
+      artistName: "Bhai A",
+    });
+
+    // A bani with no recording plays only its ting: no listening to record.
+    mockPlayer = { ...mockPlayer, isPlaying: false, currentEntryIndex: 1, noAudioAt: 1 };
+    rerender();
+    expect(useListeningSession).toHaveBeenLastCalledWith(
+      expect.objectContaining({ baniId: 9, isPlaying: false, currentPlayingId: null })
+    );
   });
 
   it("carries on when the screen comes back only with Autoplay on", () => {
