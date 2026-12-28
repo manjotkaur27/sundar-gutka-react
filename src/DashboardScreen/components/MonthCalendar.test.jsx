@@ -166,12 +166,13 @@ describe("MonthCalendar: the Nanakshahi switch", () => {
     expect(insidePressable(view.getByText("month-2026-12"), pressables)).toBe(true);
   });
 
-  it("shows the Nanakshahi month as plain text, not a control that does nothing", async () => {
+  // The picker lists Nanakshahi months in that view, so the label opens it too.
+  it("shows the Nanakshahi month as a control (it opens the picker)", async () => {
     mockState.isNanakshahiCalendar = true;
     const view = await renderCalendar();
     const { Pressable } = require("react-native");
     const pressables = new Set(view.UNSAFE_getAllByType(Pressable));
-    expect(insidePressable(view.getByText("ਮੱਘਰ ੫੫੮"), pressables)).toBe(false);
+    expect(insidePressable(view.getByText("ਮੱਘਰ ੫੫੮"), pressables)).toBe(true);
   });
 
   it("draws the Nanakshahi month's days in Gurmukhi numerals", async () => {

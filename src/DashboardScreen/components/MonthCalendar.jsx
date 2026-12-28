@@ -250,6 +250,10 @@ const MonthCalendar = ({ refreshKey = 0 }) => {
     [showNanakshahi, nsYear, nsMonth, nsYearsVersion]
   );
 
+  const nsMonthLabel = nsMonthInfo
+    ? `${nsMonthInfo.monthGurmukhi} ${nsMonthInfo.yearGurmukhi}`
+    : "";
+
   const nsRows = useMemo(
     () => (nsMonthInfo ? buildNanakshahiWeekRows(nsMonthInfo.days) : []),
     [nsMonthInfo]
@@ -538,28 +542,20 @@ const MonthCalendar = ({ refreshKey = 0 }) => {
                 to tell you. Nothing in the header has a fixed height, so it
                 becomes "August" over "2026" and the row grows.
 
-                The picker is Gregorian, so the Nanakshahi month is a plain label
-                rather than a control that does nothing. */}
-            {showNanakshahi ? (
-              <View style={styles.monthLabelBtn}>
-                <CustomText style={[styles.monthText, { color: palette.brandText }]}>
-                  {nsMonthInfo ? `${nsMonthInfo.monthGurmukhi} ${nsMonthInfo.yearGurmukhi}` : ""}
-                </CustomText>
-              </View>
-            ) : (
-              <Pressable
-                onPress={() => {
-                  trackDashboardEvent("month_navigated", { direction: "picker" });
-                  setPickerVisible(true);
-                }}
-                hitSlop={6}
-                style={styles.monthLabelBtn}
-              >
-                <CustomText style={[styles.monthText, { color: palette.brandText }]}>
-                  {monthYearLabel}
-                </CustomText>
-              </Pressable>
-            )}
+                In the Nanakshahi view the same picker lists that calendar's
+                months, so the label is a control in both. */}
+            <Pressable
+              onPress={() => {
+                trackDashboardEvent("month_navigated", { direction: "picker" });
+                setPickerVisible(true);
+              }}
+              hitSlop={6}
+              style={styles.monthLabelBtn}
+            >
+              <CustomText style={[styles.monthText, { color: palette.brandText }]}>
+                {showNanakshahi ? nsMonthLabel : monthYearLabel}
+              </CustomText>
+            </Pressable>
             {/* Withdrawn in the Nanakshahi view at the last month SGPC has
                 published, the same way the back arrow is at the floor. */}
             {showNanakshahi && !canStepNanakshahi({ nsYear, nsMonth }, 1) ? (
@@ -690,11 +686,15 @@ const MonthCalendar = ({ refreshKey = 0 }) => {
           matches the "show today's date by default" behavior. */}
       <MonthYearPickerModal
         visible={pickerVisible}
-        year={year}
-        month={month}
+        nanakshahi={showNanakshahi}
+        year={showNanakshahi ? nsYear : year}
+        month={showNanakshahi ? nsMonth : month}
         onSelect={(y, m) => {
-          setYear(y);
-          setMonth(m);
+          if (showNanakshahi) setNsYM({ nsYear: y, nsMonth: m });
+          else {
+            setYear(y);
+            setMonth(m);
+          }
           setPickerVisible(false);
         }}
         onClose={() => setPickerVisible(false)}

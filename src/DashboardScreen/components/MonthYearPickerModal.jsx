@@ -8,7 +8,14 @@ import { SheetGestureRoot, SheetHandle, useSheetMotion } from "@common/component
 import { monthShort } from "@common/dateLocale";
 import { ChevronLeftIcon, ChevronRight, CloseIcon } from "@common/icons";
 import { CustomText, constant } from "@common";
+import { getNanakshahiYear, loadNanakshahiYear } from "../../services/dashboard/nanakshahiYears";
+import useNanakshahiYears from "../../services/dashboard/useNanakshahiYears";
 import useDashboardTheme from "./dashboardTheme";
+import {
+  nanakshahiMonthOfDate,
+  nanakshahiMonthRange,
+  toGurmukhiDigits,
+} from "./nanakshahiCalendar";
 
 // Localised short month labels (Jan…Dec in the app language), built at render
 // time so a language switch is reflected immediately.
@@ -17,10 +24,31 @@ const monthLabels = () => Array.from({ length: 12 }, (_, i) => monthShort(i));
 /** Earliest month any activity can exist for. Nothing before it is reachable. */
 const FLOOR = constant.DASHBOARD_HISTORY_FLOOR;
 
+/** The floor as a `YYYY-MM-DD`, to compare with a Nanakshahi month's dates. */
+const FLOOR_DATE = `${FLOOR.year}-${String(FLOOR.month).padStart(2, "0")}-01`;
+
 const getToday = () => {
   const n = new Date();
   return { year: n.getFullYear(), month: n.getMonth() + 1 };
 };
+
+const getTodayStr = () => {
+  const n = new Date();
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(
+    n.getDate()
+  ).padStart(2, "0")}`;
+};
+
+// A Nanakshahi month can be picked once SGPC has published its Samat, and only
+// if it reaches the history floor — the same rule the calendar's arrows follow.
+const nanakshahiMonthPickable = (nsYear, nsMonth) => {
+  const range = nanakshahiMonthRange(nsYear, nsMonth);
+  return Boolean(range) && range.end >= FLOOR_DATE;
+};
+
+// A Samat is worth stepping to when any of its months can be picked.
+const nanakshahiYearPickable = (nsYear) =>
+  Array.from({ length: 12 }, (_, i) => i + 1).some((m) => nanakshahiMonthPickable(nsYear, m));
 
 const styles = StyleSheet.create({
   root: {
@@ -100,9 +128,22 @@ const styles = StyleSheet.create({
 // app's theme" the way every other themed piece of the dashboard does. This
 // is a fully custom, themed replacement: a plain dim (no blur) behind a
 // sheet that slides up and down like every other sheet in the app.
-const MonthYearPickerModal = ({ visible, year, month, onSelect, onClose }) => {
+//
+// The same sheet picks a Nanakshahi month when the calendar shows that one
+// (`nanakshahi`): the twelve months of a Samat by their Gurmukhi names, the
+// Samat in Gurmukhi numerals, and only Samats SGPC has published to step to.
+// `year`/`month` are then the Nanakshahi ones, and so is what `onSelect` gets.
+const MonthYearPickerModal = ({ visible, year, month, onSelect, onClose, nanakshahi = false }) => {
   const { cardBg, accentBlue, primaryText, mutedText, c, layout } = useDashboardTheme();
-  const today = getToday();
+  // Today's month in the calendar on show. Before SGPC has published today's
+  // Samat there is none in Nanakshahi, and the picker opens on the month the
+  // calendar is showing instead.
+  const nsToday = nanakshahi ? nanakshahiMonthOfDate(getTodayStr()) : null;
+  const today = nanakshahi
+    ? { year: nsToday?.nsYear ?? year, month: nsToday?.nsMonth ?? null }
+    : getToday();
+  // Re-renders when a Samat arrives, so its months and the arrows appear.
+  useNanakshahiYears();
 
   // Defaults to today's year every time the picker opens — same "show
   // today's date by default" behavior the native picker had, independent of
@@ -118,7 +159,15 @@ const MonthYearPickerModal = ({ visible, year, month, onSelect, onClose }) => {
   // behind it happens to be showing.
   useEffect(() => {
     if (visible) setViewYear(today.year);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only on opening
   }, [visible]);
+
+  // The Samats either side of the one on show, so the arrows know whether
+  // there is one to step to. Each is cached, so this asks rarely.
+  useEffect(() => {
+    if (!visible || !nanakshahi) return;
+    [viewYear - 1, viewYear + 1].forEach((y) => loadNanakshahiYear(y));
+  }, [visible, nanakshahi, viewYear]);
 
   if (!motion.mounted) return null;
 
@@ -126,8 +175,29 @@ const MonthYearPickerModal = ({ visible, year, month, onSelect, onClose }) => {
   // calendar, which tells the user more than an arrow that refuses to move.
   const chipBg = c.surfaceSelected;
   // Stepping back a whole year from the earliest year with any history would
-  // land entirely before it, so the control is not offered.
-  const canGoBack = viewYear - 1 >= FLOOR.year;
+  // land entirely before it, so the control is not offered. A Samat SGPC has
+  // not published has no months to show, so neither arrow goes to one.
+  const canGoBack = nanakshahi ? nanakshahiYearPickable(viewYear - 1) : viewYear - 1 >= FLOOR.year;
+  const canGoForward = nanakshahi ? nanakshahiYearPickable(viewYear + 1) : true;
+  const nsMonths = nanakshahi ? getNanakshahiYear(viewYear)?.months ?? [] : null;
+  const cells = nanakshahi
+    ? nsMonths.map((m) => ({
+        key: `ns-${viewYear}-${m.month}`,
+        label: m.name.pa,
+        month: m.month,
+        unavailable: !nanakshahiMonthPickable(viewYear, m.month),
+      }))
+    : monthLabels().map((label, i) => ({
+        key: label,
+        label,
+        month: i + 1,
+        // In the floor year the months before the floor have no history and
+        // never will. Shown but not selectable, rather than removed — pulling
+        // four chips out of a 12-cell grid reflows the rest and makes the year
+        // look like it starts in July.
+        unavailable: viewYear === FLOOR.year && i + 1 < FLOOR.month,
+      }));
+  const yearLabel = nanakshahi ? toGurmukhiDigits(viewYear) : viewYear;
 
   return (
     // The slide up starts on `onShow` — see sheetDrag.
@@ -162,6 +232,7 @@ const MonthYearPickerModal = ({ visible, year, month, onSelect, onClose }) => {
                   <View style={styles.yearCluster}>
                     {canGoBack ? (
                       <Pressable
+                        testID="picker-year-back"
                         onPress={() => setViewYear((y) => y - 1)}
                         hitSlop={8}
                         style={({ pressed }) => [styles.navBtn, pressed && styles.navBtnPressed]}
@@ -172,15 +243,20 @@ const MonthYearPickerModal = ({ visible, year, month, onSelect, onClose }) => {
                       <View style={styles.navBtnPlaceholder} />
                     )}
                     <CustomText style={[styles.yearText, { color: primaryText }]}>
-                      {viewYear}
+                      {yearLabel}
                     </CustomText>
-                    <Pressable
-                      onPress={() => setViewYear((y) => y + 1)}
-                      hitSlop={8}
-                      style={({ pressed }) => [styles.navBtn, pressed && styles.navBtnPressed]}
-                    >
-                      <ChevronRight size={18} color={primaryText} />
-                    </Pressable>
+                    {canGoForward ? (
+                      <Pressable
+                        testID="picker-year-forward"
+                        onPress={() => setViewYear((y) => y + 1)}
+                        hitSlop={8}
+                        style={({ pressed }) => [styles.navBtn, pressed && styles.navBtnPressed]}
+                      >
+                        <ChevronRight size={18} color={primaryText} />
+                      </Pressable>
+                    ) : (
+                      <View style={styles.navBtnPlaceholder} />
+                    )}
                   </View>
                   <Pressable onPress={onClose} hitSlop={8} style={styles.closeBtn}>
                     <CloseIcon size={layout.header.closeIconSize} color={mutedText} />
@@ -188,18 +264,12 @@ const MonthYearPickerModal = ({ visible, year, month, onSelect, onClose }) => {
                 </View>
 
                 <View style={styles.grid}>
-                  {monthLabels().map((label, i) => {
-                    const m = i + 1;
+                  {cells.map(({ key, label, month: m, unavailable: beforeFloor }) => {
                     const isSelected = viewYear === year && m === month;
                     const isToday = viewYear === today.year && m === today.month;
-                    // In the floor year the months before the floor have no history
-                    // and never will. Shown but not selectable, rather than removed —
-                    // pulling four chips out of a 12-cell grid reflows the rest and
-                    // makes the year look like it starts in July.
-                    const beforeFloor = viewYear === FLOOR.year && m < FLOOR.month;
                     return (
                       <Pressable
-                        key={label}
+                        key={key}
                         onPress={() => onSelect(viewYear, m)}
                         disabled={beforeFloor}
                         accessibilityState={{ disabled: beforeFloor, selected: isSelected }}
@@ -243,6 +313,8 @@ MonthYearPickerModal.propTypes = {
   month: PropTypes.number.isRequired,
   onSelect: PropTypes.func.isRequired,
   onClose: PropTypes.func.isRequired,
+  /** Picks a Nanakshahi month: `year`, `month` and `onSelect` are Nanakshahi. */
+  nanakshahi: PropTypes.bool,
 };
 
 export default MonthYearPickerModal;
