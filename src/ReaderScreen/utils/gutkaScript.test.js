@@ -768,7 +768,9 @@ describe("pothi read whole", () => {
   });
 });
 
-describe("Tuk long-press", () => {
+// Skipped while long press to save a Tuk is switched off (commented out in
+// gutkaScript.js's touchstart handler). Un-skip when it is brought back.
+describe.skip("Tuk long-press", () => {
   const touch = (type, target, x = 0, y = 0) => {
     const event = new window.Event(type, { bubbles: true });
     event.touches = type === "touchend" ? [] : [{ clientX: x, clientY: y }];
