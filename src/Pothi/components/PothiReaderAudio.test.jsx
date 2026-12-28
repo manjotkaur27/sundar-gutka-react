@@ -4,7 +4,6 @@ import React from "react";
 
 import { act, render, waitFor } from "@testing-library/react-native";
 
-import useListeningSession from "@common/hooks/useListeningSession";
 import { nowPlayingFor } from "@common/nowPlaying";
 
 import requestBaniAudio from "../../ReaderScreen/components/AudioPlayer/utils/requestBaniAudio";
@@ -40,18 +39,14 @@ jest.mock("../../ReaderScreen/components/AudioPlayer/hooks", () => ({
   useAudioSyncScroll: jest.fn(),
 }));
 jest.mock("../../ReaderScreen/components/AudioPlayer/utils/requestBaniAudio", () => jest.fn());
-// The listening record is covered by its own suite.
-jest.mock("@common/hooks/useListeningSession", () => jest.fn());
 jest.mock("../audio/pothiPlaylist", () => ({
   buildPothiPlaylist: ({ baniIds }) =>
     baniIds.map((baniId) => ({
       baniId,
-      track:
-        baniId === 9
-          ? null
-          : { id: `t${baniId}`, lyricsUrl: "l", artistID: 7, displayName: "Bhai A" },
+      track: baniId === 9 ? null : { id: `t${baniId}`, lyricsUrl: "l" },
     })),
   queueIdFor: (entry) => `${entry.baniId}:${entry.track ? entry.track.id : "ting"}`,
+  isNoAudioId: (id) => String(id).endsWith(":ting"),
   resumePointFor: (entries, saved) => (saved ? { saved } : null),
 }));
 jest.mock(
@@ -198,26 +193,6 @@ describe("the bani player's audio rules", () => {
     expect(mockPlayer.close).not.toHaveBeenCalled();
   });
 
-  it("records the listening time against the bani playing", () => {
-    mockPlayer = { ...mockPlayer, isActive: true, isPlaying: true, currentEntryIndex: 2 };
-    const { rerender } = mount();
-    expect(useListeningSession).toHaveBeenLastCalledWith({
-      baniId: 4,
-      baniTitle: "ਬਾਣੀ 4",
-      isPlaying: true,
-      currentPlayingId: "t4",
-      artistId: 7,
-      artistName: "Bhai A",
-    });
-
-    // A bani with no recording plays only its ting: no listening to record.
-    mockPlayer = { ...mockPlayer, isPlaying: false, currentEntryIndex: 1, noAudioAt: 1 };
-    rerender();
-    expect(useListeningSession).toHaveBeenLastCalledWith(
-      expect.objectContaining({ baniId: 9, isPlaying: false, currentPlayingId: null })
-    );
-  });
-
   it("carries on when the screen comes back only with Autoplay on", () => {
     mockState = { ...mockState, isAudio: true };
     mockPlayer.isActive = true;
@@ -333,6 +308,24 @@ describe("where the audio was", () => {
     // nowPlayingProgress saves the player's place under this key.
     const track = { id: "2:t2", pothiId: "p1", album: "My pothi" };
     expect(nowPlayingFor(track).progressKeyFor(track)).toBe("pothi-p1");
+  });
+
+  it("names the bani each track is listening to, and the ting as none", () => {
+    mockPlayer = { ...mockPlayer, isActive: true, isPlaying: true, currentEntryIndex: 0 };
+    const { screen } = mount();
+    screen.unmount();
+    // listeningRecorder credits the listening history with this, after the
+    // screen has gone too.
+    const track = { id: "4:t4", pothiId: "p1", title: "ਬਾਣੀ 4", artist: "Bhai A", artistId: 7 };
+    expect(nowPlayingFor(track).listenFor(track)).toEqual({
+      baniId: 4,
+      baniTitle: "ਬਾਣੀ 4",
+      audioId: "t4",
+      artistId: 7,
+      artistName: "Bhai A",
+    });
+    const ting = { id: "9:ting", pothiId: "p1" };
+    expect(nowPlayingFor(ting).listenFor(ting)).toBeNull();
   });
 
   it("is forgotten once the run has played out, but kept when the player is closed", () => {

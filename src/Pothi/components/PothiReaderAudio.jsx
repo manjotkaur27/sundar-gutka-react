@@ -4,13 +4,17 @@ import TrackPlayer from "react-native-track-player";
 import { useDispatch, useSelector } from "react-redux";
 import { useIsFocused } from "@react-navigation/native";
 import PropTypes from "prop-types";
-import useListeningSession from "@common/hooks/useListeningSession";
 import { clearNowPlaying, setNowPlaying } from "@common/nowPlaying";
 import { baniName } from "@common/reminders/title";
 import { actions } from "@common";
 import { useAudioSyncScroll } from "../../ReaderScreen/components/AudioPlayer/hooks";
 import requestBaniAudio from "../../ReaderScreen/components/AudioPlayer/utils/requestBaniAudio";
-import { buildPothiPlaylist, queueIdFor, resumePointFor } from "../audio/pothiPlaylist";
+import {
+  buildPothiPlaylist,
+  isNoAudioId,
+  queueIdFor,
+  resumePointFor,
+} from "../audio/pothiPlaylist";
 import { clearQueuedPothi, openPothiReader, setQueuedPothi } from "../audio/queuedPothi";
 import usePothiDownloads from "../audio/usePothiDownloads";
 import usePothiPlayer from "../audio/usePothiPlayer";
@@ -112,18 +116,6 @@ const PothiReaderAudio = ({
     currentEntry?.baniId ?? null
   );
 
-  // Listening time is the bani player's record, kept per bani: each bani of
-  // the pothi is credited with the time its own recording played.
-  const playingBani = currentEntry ? banis[player.currentEntryIndex] : null;
-  useListeningSession({
-    baniId: currentEntry?.baniId ?? null,
-    baniTitle: playingBani ? baniName(playingBani) : null,
-    isPlaying: player.isPlaying,
-    currentPlayingId: currentEntry?.track?.id ?? null,
-    artistId: currentEntry?.track?.artistID ?? null,
-    artistName: currentEntry?.track?.displayName ?? null,
-  });
-
   // Opened with Play (or from the notification) the player is up from the
   // start; opened with Read, it is not, whatever the last bani left behind.
   useEffect(() => {
@@ -164,6 +156,19 @@ const PothiReaderAudio = ({
       matches: (track) => track.pothiId === pothi.id,
       screen: { kind: "pothi", pothi },
       progressKeyFor: () => progressKey,
+      // Each bani's recording is listening to that bani; its ting is not
+      // listening at all. The track says which bani it is (see toPlayerTrack).
+      listenFor: (track) => {
+        if (isNoAudioId(track.id)) return null;
+        const [baniId, audioId] = String(track.id).split(":");
+        return {
+          baniId: Number(baniId),
+          baniTitle: track.title ?? null,
+          audioId,
+          artistId: track.artistId ?? null,
+          artistName: track.artist ?? null,
+        };
+      },
     });
   }, [player.isActive, nowPlayingKey, pothi, progressKey]);
 

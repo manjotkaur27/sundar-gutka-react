@@ -128,6 +128,14 @@ export const insertAudioSession = async ({
   );
 };
 
+// A listen is saved as it plays: its row is written once and then grows, so it
+// stays one listen however many times it was saved.
+export const addAudioSessionSeconds = async (id, seconds) =>
+  runQuery(`UPDATE audio_history SET duration_played = duration_played + ? WHERE id = ?`, [
+    seconds,
+    id,
+  ]);
+
 export const getUnsyncedAudioSessions = async () => {
   const result = await runQuery(`SELECT * FROM audio_history WHERE sync_status = 0 LIMIT 100`);
   return rowsToArray(result);

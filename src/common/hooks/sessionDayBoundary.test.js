@@ -1,19 +1,15 @@
 /* eslint-env jest */
 import { act, renderHook } from "@testing-library/react-native";
-import useListeningSession from "./useListeningSession";
 import useReadingSession from "./useReadingSession";
 
 const mockUpsertDailyActivity = jest.fn();
 const mockInsertReadSession = jest.fn();
-const mockInsertAudioSession = jest.fn();
 let mockNavigation;
 
 jest.mock("@common", () => ({
   logError: jest.fn(),
   logMessage: jest.fn(),
   trackBaniCompleted: jest.fn(() => Promise.resolve()),
-  trackAudioStarted: jest.fn(() => Promise.resolve()),
-  trackAudioCompleted: jest.fn(() => Promise.resolve()),
 }));
 
 jest.mock("@react-navigation/native", () => ({
@@ -22,7 +18,6 @@ jest.mock("@react-navigation/native", () => ({
 
 jest.mock("../../database/analytics", () => ({
   insertReadSession: (...a) => mockInsertReadSession(...a),
-  insertAudioSession: (...a) => mockInsertAudioSession(...a),
   upsertDailyActivity: (...a) => mockUpsertDailyActivity(...a),
   incrementBaniReadCount: jest.fn(() => Promise.resolve()),
   // The real one invokes fn() immediately rather than queuing it.
@@ -54,7 +49,6 @@ describe("a session that runs past midnight", () => {
     };
     mockUpsertDailyActivity.mockClear();
     mockInsertReadSession.mockClear();
-    mockInsertAudioSession.mockClear();
     jest.useFakeTimers();
   });
 
@@ -86,35 +80,6 @@ describe("a session that runs past midnight", () => {
     // The session row still spans the whole sitting, and its duration equals
     // the sum of the day rows.
     expect(mockInsertReadSession.mock.calls[0][0].duration_seconds).toBe(960);
-  });
-
-  it("credits listening to both days, split at the boundary", async () => {
-    jest.setSystemTime(AT_2350);
-    const { rerender } = renderHook(
-      ({ playing }) =>
-        useListeningSession({
-          baniId: 2,
-          baniTitle: "Rehras Sahib",
-          isPlaying: playing,
-          currentPlayingId: "track-1",
-          artistId: "a1",
-          artistName: "Artist",
-        }),
-      { initialProps: { playing: true } }
-    );
-
-    // Paused on the far side of midnight, then the screen is left.
-    jest.setSystemTime(AT_0006);
-    act(() => rerender({ playing: false }));
-    await act(async () => {
-      listeners.blur();
-    });
-
-    expect(writesByDate(mockUpsertDailyActivity.mock.calls, "listening_seconds_delta")).toEqual({
-      "2026-08-20": 600,
-      "2026-08-21": 360,
-    });
-    expect(mockInsertAudioSession.mock.calls[0][0].duration_played).toBe(960);
   });
 
   it("still writes a single day row when the session does not cross midnight", async () => {

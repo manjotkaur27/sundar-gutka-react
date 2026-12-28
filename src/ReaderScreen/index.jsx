@@ -364,6 +364,17 @@ const Reader = ({ navigation, route }) => {
       screen: { kind: "bani", id, title, titleUni, pothiBanis },
       progressKeyFor: (track) =>
         String(store.getState().defaultAudio?.[id]?.id) === String(track.id) ? id : null,
+      // Any of its Sevadars, a preview too, is listening to this bani.
+      listenFor: (track) => {
+        const chosen = store.getState().defaultAudio?.[id];
+        return {
+          baniId: id,
+          baniTitle: notificationTitle,
+          audioId: track.id ?? null,
+          artistId: String(chosen?.id) === String(track.id) ? chosen.artistID ?? null : null,
+          artistName: track.artist ?? null,
+        };
+      },
     });
   }, [readingPothi, isAudioActive, notificationTitle, id, title, titleUni, pothiBanis, store]);
   // Both are called, as hooks must be; each fetches nothing when it is not the

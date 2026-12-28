@@ -116,12 +116,13 @@ describe("toPlayerTrack", () => {
   });
 
   it("plays a recording from its file when the file is there, else streams it", async () => {
-    const downloaded = track("a", { localPath: "/data/a.m4a" });
+    const downloaded = track("a", { localPath: "/data/a.m4a", artistID: 5 });
     expect(await trackFor({ baniId: 2, track: downloaded })).toMatchObject({
       id: "2:a",
       pothiId: "p1",
       url: "/data/a.m4a",
       artist: "Reciter a",
+      artistId: 5,
       duration: 300,
       contentType: "audio/mp4",
     });

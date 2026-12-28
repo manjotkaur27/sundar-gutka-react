@@ -24,6 +24,11 @@ const owners = new Map();
  * @param {(track: object) => (string|number|null)} owner.progressKeyFor where
  *   the place in `track` is kept in `audioProgress`, or null when it is not
  *   kept (a Sevadar's preview, say).
+ * @param {(track: object) => ({ baniId: number|string, baniTitle: string|null,
+ *   audioId: string|number|null, artistId: string|number|null,
+ *   artistName: string|null } | null)} [owner.listenFor] the bani that playing
+ *   `track` is listening to, for listeningRecorder; null when it is not
+ *   listening (a pothi's ting).
  */
 export const setNowPlaying = (key, owner) => {
   owners.delete(key);

@@ -8,7 +8,7 @@ import { constant } from "@common";
 
 // YYYY-MM-DD in the device's LOCAL timezone. Deliberately not toISOString(),
 // which is UTC and would roll the day over at the wrong moment for anyone not
-// on GMT — useReadingSession/useListeningSession key `daily_activity` on the
+// on GMT — useReadingSession and listeningRecorder key `daily_activity` on the
 // local day, so reads have to match how the writes were keyed.
 export const getLocalDate = (date = new Date()) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(

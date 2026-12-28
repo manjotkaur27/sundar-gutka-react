@@ -9,6 +9,7 @@ export {
   getTopReadBanis,
   getRecentReadBanis,
   insertAudioSession,
+  addAudioSessionSeconds,
   getUnsyncedAudioSessions,
   getTopListenedBanis,
   getRecentListenedBanis,
