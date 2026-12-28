@@ -4,7 +4,6 @@ import { useSelector, useDispatch } from "react-redux";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
 import PropTypes from "prop-types";
 import { toggleAudio, setDefaultAudio, setAudioProgress } from "@common/actions";
-import useListeningSession from "@common/hooks/useListeningSession";
 import { onLocalSwap } from "@common/localAudioSwap";
 import { showErrorToast } from "@common/toast";
 import { handlePlayerError } from "@common/TrackPlayerUtils";
@@ -107,14 +106,6 @@ const AudioPlayer = ({
       }),
     [currentPlaying?.id]
   );
-  useListeningSession({
-    baniId: baniID,
-    baniTitle: title,
-    isPlaying,
-    currentPlayingId: currentPlaying?.id ?? null,
-    artistId: currentPlaying?.artistID ?? null,
-    artistName: currentPlaying?.displayName ?? null,
-  });
 
   useEffect(() => {
     trackBaniOpen(baniID, title, defaultAudio[baniID]?.displayName);

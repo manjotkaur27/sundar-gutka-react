@@ -40,6 +40,7 @@ import usePothiSync from "./src/common/hooks/usePothiSync";
 import useReminderRearm from "./src/common/hooks/useReminderRearm";
 import useSsoSession from "./src/common/hooks/useSsoSession";
 import useStorageMigration from "./src/common/hooks/useStorageMigration";
+import startListeningRecorder from "./src/common/listeningRecorder";
 import startNowPlayingProgress from "./src/common/nowPlayingProgress";
 import useGlobalDownloadManager from "./src/common/services/globalDownloadManager";
 import useAudioCatalogSync from "./src/common/services/useAudioCatalogSync";
@@ -64,6 +65,8 @@ const { store, persistor } = createStore();
 // Where the audio is goes on being saved for as long as it plays, whatever
 // screen it came from — for the app's whole life, so not from a component.
 startNowPlayingProgress(store);
+// And so is the time it plays, for the listening history and the day's total.
+startListeningRecorder();
 
 /**
  * After redux-persist rehydrates the store, sync the localization library

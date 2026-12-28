@@ -112,6 +112,8 @@ export const toPlayerTrack = async (entry, { pothiId, albumTitle, titleFor }) =>
     ...shared,
     url: formatUrlForTrackPlayer(url),
     artist: track.displayName,
+    // For the listening history (listenFor in PothiReaderAudio).
+    artistId: track.artistID ?? null,
     // RNTP reads `duration`, so the slider has a length before the file has.
     duration: track.trackLengthSec,
     ...(/\.m4a(\?|$)/i.test(url) ? { contentType: "audio/mp4" } : {}),
