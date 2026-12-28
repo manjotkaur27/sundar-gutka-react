@@ -25,6 +25,7 @@ import AudioSettingsModal from "../../../ReaderScreen/components/AudioPlayer/com
 import DownloadButton from "../../../ReaderScreen/components/AudioPlayer/components/DownloadButton";
 import errorFallbackStyles from "../../../ReaderScreen/components/AudioPlayer/components/ErrorFallback/styles";
 import MinimizePlayer from "../../../ReaderScreen/components/AudioPlayer/components/MinimizePlayer";
+import PlayerClock from "../../../ReaderScreen/components/AudioPlayer/components/PlayerClock";
 import useAnimation from "../../../ReaderScreen/components/AudioPlayer/hooks/useAnimation";
 import { audioControlBarStyles } from "../../../ReaderScreen/components/AudioPlayer/style";
 import {
@@ -329,11 +330,6 @@ const PothiPlayer = ({
                 // Downloads the whole pothi's audio, not only this bani's.
                 <DownloadButton items={downloads} title={title} />
               )}
-              {!stoppedBani && (
-                <CustomText style={[styles.timestamp, styles.timestampWithColor]}>
-                  {`${elapsedLabel} / ${durationLabel}`}
-                </CustomText>
-              )}
             </View>
           </View>
 
@@ -355,6 +351,7 @@ const PothiPlayer = ({
               renderTrackMarkComponent={boundaries.length > 0 ? renderBoundary : undefined}
             />
           </View>
+          {!stoppedBani && <PlayerClock elapsed={elapsedLabel} duration={durationLabel} />}
 
           {/* The bani player's transport: its own row under the slider, so the
               slider keeps the full width at the largest display size. */}

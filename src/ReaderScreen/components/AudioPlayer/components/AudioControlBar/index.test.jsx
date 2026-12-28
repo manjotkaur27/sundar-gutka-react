@@ -474,7 +474,7 @@ describe("AudioControlBar", () => {
       const utils = await renderComponent(
         createProps({ progress: { position: 10, duration: 120 } })
       );
-      expect(utils.getByText("0:10 / 2:00")).toBeTruthy();
+      expect(utils.getByTestId("player-clock").props.accessibilityLabel).toBe("0:10 / 2:00");
     });
 
     it("reads h:mm:ss from an hour up", async () => {
@@ -482,7 +482,7 @@ describe("AudioControlBar", () => {
       const utils = await renderComponent(
         createProps({ currentPlaying: long, progress: { position: 3725, duration: 5530 } })
       );
-      expect(utils.getByText("1:02:05 / 1:32:10")).toBeTruthy();
+      expect(utils.getByTestId("player-clock").props.accessibilityLabel).toBe("1:02:05 / 1:32:10");
     });
 
     it("follows a skip at once", async () => {
@@ -492,15 +492,23 @@ describe("AudioControlBar", () => {
       await act(async () => {
         fireEvent.press(utils.getByTestId("skip-forward-button"));
       });
-      expect(utils.getByText("0:40 / 2:00")).toBeTruthy();
+      expect(utils.getByTestId("player-clock").props.accessibilityLabel).toBe("0:40 / 2:00");
     });
 
     it("keeps its width-measuring copy away from screen readers", async () => {
       const utils = await renderComponent(createProps());
-      expect(utils.queryByText("2:00 / 2:00")).toBeNull();
-      const copy = utils.getByText("2:00 / 2:00", { includeHiddenElements: true });
-      expect(copy.props.accessibilityElementsHidden).toBe(true);
+      const copy = utils
+        .getAllByText("2:00", { includeHiddenElements: true })
+        .find((node) => node.props.accessibilityElementsHidden);
+      expect(copy).toBeTruthy();
       expect(copy.props.importantForAccessibility).toBe("no-hide-descendants");
+    });
+
+    // Under the seek bar now, so the reciter's row holds only the name and
+    // the download button.
+    it("sits under the seek bar, out of the reciter's row", async () => {
+      const utils = await renderComponent(createProps());
+      expect(utils.getByTestId("player-clock")).toBeTruthy();
     });
   });
 

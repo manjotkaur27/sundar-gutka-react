@@ -210,7 +210,7 @@ describe("the track row", () => {
     expect(screen.getByText("ਜਪੁਜੀ ਸਾਹਿਬ")).toBeTruthy();
     expect(screen.getByText("Bhai A · Bani 1 of 3")).toBeTruthy();
     // The whole pothi's audio, past the bani without any.
-    expect(screen.getByText("0:00 / 30:00")).toBeTruthy();
+    expect(screen.getByTestId("player-clock").props.accessibilityLabel).toBe("0:00 / 30:00");
   });
 
   it("has one download button for the audio of the whole pothi", () => {
@@ -234,7 +234,7 @@ describe("the track row", () => {
     const screen = mount({ player });
     expect(screen.getByText("ਜਾਪੁ ਸਾਹਿਬ")).toBeTruthy();
     expect(screen.getByText("Bhai C · Bani 3 of 3")).toBeTruthy();
-    expect(screen.getByText("21:15 / 30:10")).toBeTruthy();
+    expect(screen.getByTestId("player-clock").props.accessibilityLabel).toBe("21:15 / 30:10");
     expect(screen.getByLabelText("Pause")).toBeTruthy();
   });
 
@@ -329,7 +329,7 @@ describe("the pothi's progress bar", () => {
 
   it("covers the whole pothi before it plays, marked where each bani begins", () => {
     const screen = mount({ entries: RUN_ENTRIES, banis: RUN_BANIS });
-    expect(screen.getByText("0:00 / 30:00")).toBeTruthy();
+    expect(screen.getByTestId("player-clock").props.accessibilityLabel).toBe("0:00 / 30:00");
     const slider = screen.getByTestId("slider");
     expect(slider.props.maximumValue).toBe(1800);
     expect(slider.props.trackMarks).toEqual([1200]);
@@ -342,7 +342,7 @@ describe("the pothi's progress bar", () => {
     // 2.5% of the 1800 s of audio.
     expect(slider.props.maximumValue).toBe(1845);
     expect(slider.props.trackMarks).toEqual([1200, 1245]);
-    expect(screen.getByText("0:00 / 30:00")).toBeTruthy();
+    expect(screen.getByTestId("player-clock").props.accessibilityLabel).toBe("0:00 / 30:00");
   });
 
   it("shows the playing position on the pothi's clock", () => {
@@ -351,7 +351,7 @@ describe("the pothi's progress bar", () => {
       RUN_ENTRIES
     );
     const screen = mount({ entries: RUN_ENTRIES, banis: RUN_BANIS, player });
-    expect(screen.getByText("21:40 / 30:00")).toBeTruthy();
+    expect(screen.getByTestId("player-clock").props.accessibilityLabel).toBe("21:40 / 30:00");
     expect(screen.getByText("Bhai C · Bani 2 of 2")).toBeTruthy();
     expect(screen.getByTestId("slider").props.value).toBe(1300);
   });
