@@ -131,6 +131,18 @@ describe("mini <-> micro conversions", () => {
     const micro = source.slice(at, source.indexOf("return (", at));
     expect(micro).toMatch(/width: metrics\.pillHeight/);
     expect(micro).toMatch(/paddingHorizontal: 0/);
+    // The hidden text panel keeps its height, which would stretch the circle
+    // at a large Font Size.
+    expect(micro).toMatch(/height: metrics\.pillHeight/);
+  });
+
+  it("grows the pill with its text rather than fixing its height", () => {
+    // On iOS the timestamp and reciter are drawn in Baloo's tall line box and
+    // grow with Font Size; a fixed height left them spilling out of the pill.
+    const at = source.indexOf("const responsiveContainerStyle");
+    const pill = source.slice(at, source.indexOf("};", at));
+    expect(pill).toMatch(/minHeight: metrics\.pillHeight/);
+    expect(pill).not.toMatch(/\bheight: metrics\.pillHeight/);
   });
 });
 

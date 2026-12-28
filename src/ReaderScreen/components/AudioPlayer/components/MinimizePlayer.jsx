@@ -63,6 +63,7 @@ const MinimizePlayer = ({
     const pillChrome = paddingHorizontal * 2 + circleSize + textPaddingLeft + textPaddingRight;
     return {
       pillHeight: Math.round(44 * scale),
+      paddingVertical: Math.round(4 * scale),
       circleSize,
       strokeWidth: Math.max(2.5, Math.round(3 * scale)),
       paddingHorizontal,
@@ -475,8 +476,16 @@ const MinimizePlayer = ({
   // Pill geometry that scales with `metrics` — placed here (not in
   // style.js) because it must react to the current screen size, while the
   // base styles are theme-only. See the "Responsive metrics" section above.
+  //
+  // A FLOOR, not a fixed height, like the stylesheet's own minHeight. On iOS
+  // the timestamp and the reciter are drawn in Baloo's own tall line box, and
+  // the app's Font Size grows them further, so from Medium up the pair is
+  // taller than the pill: a fixed height here overrode the floor and left the
+  // timestamp spilling out above the pill and the name below it. The vertical
+  // padding keeps the text off the pill's edge once it grows.
   const responsiveContainerStyle = {
-    height: metrics.pillHeight,
+    minHeight: metrics.pillHeight,
+    paddingVertical: metrics.paddingVertical,
     borderRadius: metrics.pillHeight,
     paddingHorizontal: metrics.paddingHorizontal,
     bottom: Math.round(10 * scale),
@@ -486,9 +495,20 @@ const MinimizePlayer = ({
   // rather than left to fall out of padding + circle. Those are rounded
   // independently per device scale, so at some sizes they summed a pixel or two
   // wide and the "circle" came out a slightly squashed oval.
+  //
+  // Its height is pinned too: the hidden text panel keeps its height when it
+  // collapses to width 0, and at a large Font Size that would stretch the
+  // circle into a tall capsule. The panel is invisible and untouchable then,
+  // so nothing is lost by not making room for it.
   const microStyle = isExpanded
     ? null
-    : { width: metrics.pillHeight, paddingHorizontal: 0, justifyContent: "center" };
+    : {
+        width: metrics.pillHeight,
+        height: metrics.pillHeight,
+        paddingHorizontal: 0,
+        paddingVertical: 0,
+        justifyContent: "center",
+      };
 
   return (
     <Animated.View
