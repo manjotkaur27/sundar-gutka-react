@@ -29,11 +29,13 @@ describe("auto-scroll speed thumb", () => {
     expect(source).not.toMatch(/thumbStyle=\{\[/);
   });
 
-  it("uses one value for the thumb, the filled track and the icons", () => {
-    // textColor is the single source for all three.
+  it("uses one value for the thumb, the filled track and the play/pause button", () => {
+    // textColor is the single source for all three. The button is filled with
+    // it, and its icon takes the panel's colour, so it stands out solid.
     expect(source).toMatch(/const textColor = theme\.c\.onPrimary;/);
     expect(source).toMatch(/minimumTrackTintColor=\{textColor\}/);
-    expect(source).toMatch(/color=\{textColor\}/);
+    expect(source).toMatch(/playPauseButton, \{ backgroundColor: textColor \}/);
+    expect(source).toMatch(/color=\{barBg\}/);
   });
 
   it("leaves no shadow on the dot to darken its edges", () => {
