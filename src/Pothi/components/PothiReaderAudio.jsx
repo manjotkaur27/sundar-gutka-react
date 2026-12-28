@@ -113,7 +113,10 @@ const PothiReaderAudio = ({
     webViewRef,
     currentEntry?.track?.lyricsUrl ?? null,
     player.seekSync,
-    currentEntry?.baniId ?? null
+    currentEntry?.baniId ?? null,
+    // Put away with Read, the player stays mounted and the audio plays on, but
+    // the page is back to reading: no line is highlighted.
+    showAudio
   );
 
   // Opened with Play (or from the notification) the player is up from the
