@@ -126,6 +126,10 @@ const AutoScrollComponent = ({
   );
 
   const [sliderValue, setSliderValue] = useState(savedSpeed);
+  // True while the thumb is being dragged. The presets light up only once it
+  // settles: matched against the live value, each one the thumb passed over lit
+  // and went out again, and dragging to and fro made the row flicker.
+  const [isSliding, setIsSliding] = useState(false);
   const dispatch = useDispatch();
 
   // Send a stop signal to the WebView to halt auto-scroll
@@ -170,6 +174,7 @@ const AutoScrollComponent = ({
   const handleSlidingComplete = useCallback(
     (valueArr) => {
       const val = clampSpeed(valueArr[0]);
+      setIsSliding(false);
       dispatch(actions.setAutoScrollSpeed(val));
       trackReaderEvent("autoScrollSpeed", val);
       onActivity?.();
@@ -222,6 +227,7 @@ const AutoScrollComponent = ({
               setSliderValue(clampSpeed(val[0]));
               onActivity?.();
             }}
+            onSlidingStart={() => setIsSliding(true)}
             onSlidingComplete={handleSlidingComplete}
             thumbStyle={localStyles.sliderThumb}
             // The library's own prop, NOT a backgroundColor in `thumbStyle`.
@@ -252,7 +258,7 @@ const AutoScrollComponent = ({
       {/* Quick Presets */}
       <View style={localStyles.presetsRow}>
         {SPEED_PRESETS.map((preset) => {
-          const isActive = sliderValue === preset;
+          const isActive = !isSliding && sliderValue === preset;
           return (
             <Pressable
               key={preset}
