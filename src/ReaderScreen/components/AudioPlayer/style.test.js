@@ -216,27 +216,33 @@ describe("the audio player is ONE surface", () => {
   });
 });
 
-// The reciter's name and the clock share one row, and the name is sized from
-// whatever the clock leaves it. So the clock's width must be a constant, not a
-// function of the digits currently on screen — otherwise a borderline name
-// flips between one line and two AS THE TRACK PLAYS, which is exactly what was
-// reported: the name "fluctuating" with nothing on screen being touched.
-describe("the playing clock reserves a constant width", () => {
+// The clock sits under the seek bar, elapsed at the left and the length at the
+// right (PlayerClock). Both hold the length's measured width, so a digit added
+// part way through never moves anything; at a large text size the row wraps
+// rather than cutting either time.
+describe("the clock under the seek bar", () => {
   it.each([
     ["light", lightTheme],
     ["dark", darkTheme],
-  ])("[%s] holds its width whatever the digits are", (_name, theme) => {
-    const { timestamp } = audioControlBarStyles(theme);
+  ])("[%s] keeps its figures steady and whole", (_name, theme) => {
+    const { clockText } = audioControlBarStyles(theme);
+    // Proportional digits made "0:11" narrower than "0:09", so the seconds
+    // jittered every tick.
+    expect(clockText.fontVariant).toContain("tabular-nums");
+    // A time broken over two lines reads as two times.
+    expect(clockText.flexShrink).toBe(0);
+  });
 
-    // Proportional digits made "0:11" narrower than "0:09" — a couple of px of
-    // the name's room, handed back and taken away every second.
-    expect(timestamp.fontVariant).toContain("tabular-nums");
-    // formatTime writes "9:59" then "10:00": four characters become five part
-    // way through a recitation. The widest clock is reserved up front so that
-    // jump costs the name nothing.
-    expect(timestamp.minWidth).toBeGreaterThanOrEqual(timestamp.fontSize * 2.5);
-    // Reserved space opens on the LEFT, so the seconds stay put.
-    expect(timestamp.textAlign).toBe("right");
+  it.each([
+    ["light", lightTheme],
+    ["dark", darkTheme],
+  ])("[%s] wraps, the length staying on the right", (_name, theme) => {
+    const { clockRow, clockElapsed, clockDuration } = audioControlBarStyles(theme);
+    expect(clockRow.flexWrap).toBe("wrap");
+    expect(clockRow.justifyContent).toBe("space-between");
+    expect(clockElapsed.textAlign).toBe("left");
+    expect(clockDuration.textAlign).toBe("right");
+    expect(clockDuration.marginLeft).toBe("auto");
   });
 
   it.each([

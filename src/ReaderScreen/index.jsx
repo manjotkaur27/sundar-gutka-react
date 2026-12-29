@@ -392,21 +392,17 @@ const Reader = ({ navigation, route }) => {
     foldableInsetTop,
     headerTopClearance: theme.layout.header.topClearance,
   });
-  // A pothi read whole names the bani the reader is in under its own name, so
-  // its header is taller than the fixed margins above allow for — more so when
-  // a long name wraps, or at a large text size. The header reports its height;
-  // whatever of it the margins do not clear is added to the page's margin, so
-  // the first line is not under the header. Nothing changes for a bani read on
-  // its own.
+  // The header can be taller than the fixed margins above allow for. The Font
+  // Size setting scales the header with the text (title and row height, up to
+  // 1.5x at Extra Large), so at a large size every bani's header outgrows them;
+  // a long bani name can wrap to two lines; and a pothi read whole adds the
+  // bani's name under its own. The header reports its height; whatever of it
+  // the margins do not clear is added to the page's margin, so the first line
+  // is not under the header. Where the header fits, nothing changes.
   const [headerHeight, setHeaderHeight] = useState(0);
-  const pothiHeaderExtra = readingPothi
-    ? Math.max(0, Math.ceil(headerHeight - (webViewTop + pageTopMargin)))
-    : 0;
-  const shownPageTopMargin = pageTopMargin + pothiHeaderExtra;
-  headerOverlayHeightRef.current = Math.max(
-    headerOverlayHeight,
-    readingPothi ? Math.ceil(headerHeight) : 0
-  );
+  const headerExtra = Math.max(0, Math.ceil(headerHeight - (webViewTop + pageTopMargin)));
+  const shownPageTopMargin = pageTopMargin + headerExtra;
+  headerOverlayHeightRef.current = Math.max(headerOverlayHeight, Math.ceil(headerHeight));
   // The margin the HTML is built with, read through a ref so that a change to
   // it alone does not rebuild the page — see the setTopMargin effect below.
   const pageTopMarginRef = useRef(shownPageTopMargin);
@@ -704,16 +700,21 @@ const Reader = ({ navigation, route }) => {
   }, [navChromeHeight, pothiNavReserve, webViewLoadTick]);
 
   // A foldable's page margin follows its top inset, which changes when it is
-  // folded or unfolded, and a pothi's follows its header (above). Sent by
+  // folded or unfolded, and every page's follows its header (above). Sent by
   // message rather than rebuilt into the HTML: a rebuild reloads the page, and
-  // the reload lost the reader's line. A bani read on its own on a phone that
-  // does not fold never changes margin, so nothing is ever sent there.
+  // the reload lost the reader's line. A one-line header on a phone that does
+  // not fold keeps the fixed margin, so nothing is sent there; once the margin
+  // has moved it is always sent, so a header that shrinks back is followed too.
+  const topMarginMovedRef = useRef(false);
+  if (foldableInsetTop !== null || shownPageTopMargin !== pageTopMargin) {
+    topMarginMovedRef.current = true;
+  }
   useEffect(() => {
-    if ((foldableInsetTop === null && !readingPothi) || !webViewRef.current) return;
+    if (!topMarginMovedRef.current || !webViewRef.current) return;
     webViewRef.current.postMessage(
       JSON.stringify({ action: "setTopMargin", value: shownPageTopMargin })
     );
-  }, [foldableInsetTop, readingPothi, shownPageTopMargin, webViewLoadTick]);
+  }, [foldableInsetTop, shownPageTopMargin, webViewLoadTick]);
 
   // The header title, resolved the SAME way the bani list resolves its rows.
   //
@@ -1375,7 +1376,7 @@ const Reader = ({ navigation, route }) => {
       <Header
         title={titleText}
         subtitle={pothiBaniTitle}
-        onHeightChange={readingPothi ? setHeaderHeight : null}
+        onHeightChange={setHeaderHeight}
         handleBackPress={handleBackPress}
         // Bookmarks and filing act on one bani — its sections and saved Tuks,
         // or filing it into a pothi. A pothi read whole asks which of its banis

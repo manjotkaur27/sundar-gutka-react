@@ -14,8 +14,23 @@ const createWebViewRef = () => ({
   },
 });
 
-const TestComponent = ({ progress, isPlaying, lyricsUrl, webViewRef, onResult }) => {
-  const result = useAudioSyncScroll(progress, isPlaying, webViewRef, lyricsUrl);
+const TestComponent = ({
+  progress,
+  isPlaying,
+  lyricsUrl,
+  webViewRef,
+  onResult,
+  isShown = undefined,
+}) => {
+  const result = useAudioSyncScroll(
+    progress,
+    isPlaying,
+    webViewRef,
+    lyricsUrl,
+    null,
+    null,
+    isShown
+  );
 
   React.useEffect(() => {
     if (onResult) {
@@ -240,6 +255,68 @@ describe("useAudioSyncScroll", () => {
     });
 
     unmount();
+  });
+
+  describe("a pause and a hidden panel", () => {
+    const sentAfter = (webViewRef, from) =>
+      webViewRef.current.postMessage.mock.calls.slice(from).map(([raw]) => JSON.parse(raw));
+
+    const renderLoaded = async (webViewRef) => {
+      fetchLRCData.mockResolvedValueOnce([{ start: 0, end: 5, sequence: 1 }]);
+      const utils = render(
+        <TestComponent
+          progress={{ position: 2 }}
+          isPlaying
+          lyricsUrl="https://example.com/audio.json"
+          webViewRef={webViewRef}
+        />
+      );
+      await waitFor(() => {
+        expect(webViewRef.current.postMessage).toHaveBeenCalledWith(
+          expect.stringContaining("scrollToSequence")
+        );
+      });
+      return utils;
+    };
+
+    it("keeps the highlight when the audio pauses with the panel up", async () => {
+      const webViewRef = createWebViewRef();
+      const { rerender, unmount } = await renderLoaded(webViewRef);
+      const from = webViewRef.current.postMessage.mock.calls.length;
+      rerender(
+        <TestComponent
+          progress={{ position: 2 }}
+          isPlaying={false}
+          lyricsUrl="https://example.com/audio.json"
+          webViewRef={webViewRef}
+        />
+      );
+      const sent = sentAfter(webViewRef, from);
+      expect(sent).toContainEqual({ freezeHighlight: true });
+      expect(sent).not.toContainEqual({ resetHighlight: true });
+      unmount();
+    });
+
+    // A pothi's player stays mounted when Read puts the panel away and the
+    // audio plays on; the page is back to reading, so the highlight goes.
+    it("clears the highlight when the panel is put away, the audio still playing", async () => {
+      const webViewRef = createWebViewRef();
+      const { rerender, unmount } = await renderLoaded(webViewRef);
+      const from = webViewRef.current.postMessage.mock.calls.length;
+      rerender(
+        <TestComponent
+          progress={{ position: 2 }}
+          isPlaying={false}
+          isShown={false}
+          lyricsUrl="https://example.com/audio.json"
+          webViewRef={webViewRef}
+        />
+      );
+      const sent = sentAfter(webViewRef, from);
+      expect(sent).toContainEqual({ resetHighlight: true });
+      expect(sent).not.toContainEqual({ freezeHighlight: true });
+      unmount();
+    });
   });
 
   describe("a seek into another bani of a pothi", () => {

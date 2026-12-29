@@ -281,23 +281,42 @@ export const audioControlBarStyles = (theme) => ({
     alignItems: "center",
     marginBottom: theme.spacing.xs,
   },
-  // The clock shares a row with the reciter's name, which is sized from
-  // whatever this leaves it. So this must not change width as it ticks:
-  //   • `tabular-nums` stops a "1" being narrower than a "9", which moved the
-  //     name's boundary by a px or two EVERY SECOND — enough to flip a
-  //     borderline name between one line and two while the track played.
-  //   • minWidth reserves the widest clock the player shows, so the 4→5
-  //     character jump at ten minutes (formatTime writes "9:59" then "10:00")
-  //     doesn't take a chunk out of the name mid-recitation. 2.75em covers
-  //     "00:00" in Baloo; right-aligned so the seconds stay put inside it.
-  // Together they make the name's width a function of the name alone.
-  timestamp: {
+  // The time under the seek bar (PlayerClock): elapsed under the bar's start,
+  // the length under its end. Pulled up into the empty band the slider leaves
+  // under its rail (a 40pt box around a 6pt rail), so it sits just below the
+  // bar rather than nearer the buttons. Wraps when the two cannot share a line.
+  clockRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    alignItems: "center",
+    columnGap: theme.spacing.md,
+    marginTop: -theme.spacing.md,
+    // And the controls are drawn up into its bottom. Two empty bands met here:
+    // Baloo's 1.771em line box leaves ~0.6em under the digits (~8.5pt at 14pt,
+    // and it cannot be pinned shorter on iOS without clipping the glyphs), and
+    // each transport button is a 48pt touch square around a 28pt skip icon.
+    // Stacked, they put ~19pt between the time and the icons. Overlapping them
+    // takes that to ~11pt without shrinking a tap target: the buttons come
+    // after this row, so they stay on top and keep their whole area.
+    marginBottom: -theme.spacing.md,
+  },
+  // Tabular figures, so a "1" is as wide as a "9" and the seconds do not jitter.
+  // Never shrunk: a time broken across two lines reads as two times.
+  clockText: {
     fontSize: theme.typography.sizes.md,
     fontFamily: theme.typography.fonts.balooPaaji,
     fontWeight: theme.typography.weights.normal,
     fontVariant: ["tabular-nums"],
-    minWidth: theme.typography.sizes.md * 2.75,
+    flexShrink: 0,
+  },
+  clockElapsed: {
+    textAlign: "left",
+  },
+  // `marginLeft: auto` keeps it at the right edge after a wrap, too.
+  clockDuration: {
     textAlign: "right",
+    marginLeft: "auto",
   },
   // The invisible copy of the widest clock the track can show, measured to size the
   // real one. Out of the layout, so it takes no space of its own, and untouchable, so

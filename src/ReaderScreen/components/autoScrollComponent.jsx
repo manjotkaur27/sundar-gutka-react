@@ -72,8 +72,8 @@ const createStyles = (theme) => ({
     // either — the bar behind it is one solid fill.
   },
   currentValueText: {
-    fontSize: theme.typography.sizes.md,
-    fontWeight: "600",
+    fontSize: theme.typography.sizes.lg,
+    fontWeight: "700",
     minWidth: theme.space.xl,
     textAlign: "center",
   },
@@ -93,8 +93,8 @@ const createStyles = (theme) => ({
     justifyContent: "center",
   },
   presetText: {
-    fontSize: theme.typography.sizes.sm,
-    fontWeight: "600",
+    fontSize: theme.typography.sizes.md,
+    fontWeight: "700",
   },
 });
 
@@ -126,6 +126,10 @@ const AutoScrollComponent = ({
   );
 
   const [sliderValue, setSliderValue] = useState(savedSpeed);
+  // True while the thumb is being dragged. The presets light up only once it
+  // settles: matched against the live value, each one the thumb passed over lit
+  // and went out again, and dragging to and fro made the row flicker.
+  const [isSliding, setIsSliding] = useState(false);
   const dispatch = useDispatch();
 
   // Send a stop signal to the WebView to halt auto-scroll
@@ -170,6 +174,7 @@ const AutoScrollComponent = ({
   const handleSlidingComplete = useCallback(
     (valueArr) => {
       const val = clampSpeed(valueArr[0]);
+      setIsSliding(false);
       dispatch(actions.setAutoScrollSpeed(val));
       trackReaderEvent("autoScrollSpeed", val);
       onActivity?.();
@@ -203,7 +208,9 @@ const AutoScrollComponent = ({
   const presetSlop = { top: theme.space.sm, bottom: theme.space.sm };
 
   return (
-    <View style={[localStyles.outerContainer, { backgroundColor: withAlpha(barBg, 0.94) }]}>
+    // Fully opaque: the panel floats over the bani, and at any translucency the
+    // lines scrolling beneath showed through behind the slider and presets.
+    <View style={[localStyles.outerContainer, { backgroundColor: barBg }]}>
       <View style={localStyles.mainRow}>
         <CustomText style={[localStyles.currentValueText, { color: textColor }]}>
           {sliderValue}
@@ -220,6 +227,7 @@ const AutoScrollComponent = ({
               setSliderValue(clampSpeed(val[0]));
               onActivity?.();
             }}
+            onSlidingStart={() => setIsSliding(true)}
             onSlidingComplete={handleSlidingComplete}
             thumbStyle={localStyles.sliderThumb}
             // The library's own prop, NOT a backgroundColor in `thumbStyle`.
@@ -238,20 +246,19 @@ const AutoScrollComponent = ({
         <Pressable
           onPress={isPaused ? handlePlay : handlePause}
           hitSlop={theme.layout.hitSlop}
-          style={[
-            localStyles.playPauseButton,
-            { backgroundColor: withAlpha(theme.c.onPrimary, 0.16) },
-          ]}
+          // Solid, the panel's colours reversed: the one control that starts and
+          // stops the scroll has to stand out from the speed pills around it.
+          style={[localStyles.playPauseButton, { backgroundColor: textColor }]}
           accessibilityLabel={isPaused ? STRINGS.AUTO_SCROLL_PLAY : STRINGS.AUTO_SCROLL_PAUSE}
         >
-          <Icon name={isPaused ? "play-arrow" : "pause"} color={textColor} size={20} />
+          <Icon name={isPaused ? "play-arrow" : "pause"} color={barBg} size={24} />
         </Pressable>
       </View>
 
       {/* Quick Presets */}
       <View style={localStyles.presetsRow}>
         {SPEED_PRESETS.map((preset) => {
-          const isActive = sliderValue === preset;
+          const isActive = !isSliding && sliderValue === preset;
           return (
             <Pressable
               key={preset}
@@ -260,7 +267,7 @@ const AutoScrollComponent = ({
               style={[
                 localStyles.presetPill,
                 {
-                  backgroundColor: isActive ? textColor : withAlpha(theme.c.onPrimary, 0.14),
+                  backgroundColor: isActive ? textColor : withAlpha(theme.c.onPrimary, 0.22),
                 },
               ]}
               accessibilityRole="button"

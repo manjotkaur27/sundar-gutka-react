@@ -998,6 +998,40 @@ describe("Reader", () => {
     expect(topMarginCalls).toHaveLength(0);
   });
 
+  // The Font Size setting scales the header with the text, so at Extra Large
+  // (or with a long name that wraps) it is taller than the fixed margins
+  // (60 + 50) clear. The page margin grows by the difference so the first line
+  // is not under the header, and falls back if the header shrinks.
+  it("moves a bani's first line below a header taller than the fixed margins", async () => {
+    mockPostMessage.mockClear();
+    const { getByTestId } = render(<Reader navigation={mockNavigation} route={mockRoute} />);
+    await waitFor(() => {
+      expect(getByTestId("webview")).toBeTruthy();
+    });
+    const lastTopMargin = () =>
+      mockPostMessage.mock.calls
+        .map(([raw]) => {
+          try {
+            return JSON.parse(raw);
+          } catch (_) {
+            return null;
+          }
+        })
+        .filter((m) => m && m.action === "setTopMargin")
+        .map((m) => m.value)
+        .pop();
+
+    act(() => {
+      getByTestId("header").props.onHeightChange(140);
+    });
+    await waitFor(() => expect(lastTopMargin()).toBe(80));
+
+    act(() => {
+      getByTestId("header").props.onHeightChange(90);
+    });
+    await waitFor(() => expect(lastTopMargin()).toBe(50));
+  });
+
   it("handles WebView error", () => {
     const { getByTestId } = render(<Reader navigation={mockNavigation} route={mockRoute} />);
 

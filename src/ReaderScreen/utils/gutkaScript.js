@@ -619,6 +619,11 @@ ${listener}.addEventListener("touchstart", (e)=> {
     tapStartX = e.touches[0].clientX;
     tapStartY = e.touches[0].clientY;
   }
+  // Long press to save a Tuk is switched off for now: the whole press
+  // (the tint while a line is held, and the "tukLongPress" message to the
+  // Reader) is commented out below. Taps and scrolling do not depend on it.
+  // To bring it back, uncomment this block.
+  /*
   const target = e.target && e.target.closest ? e.target : null;
   const textItem = target ? target.closest(".text-item[id]") : null;
   if (textItem) {
@@ -664,6 +669,7 @@ ${listener}.addEventListener("touchstart", (e)=> {
       }
     }, LONG_PRESS_DURATION_MS);
   }
+  */
 });
 ${listener}.addEventListener("touchmove", (e)=> {
   isManuallyScrolling = true;

@@ -4,13 +4,20 @@ import fetchLRCData from "../../utils/fetchLRC";
 
 // `bani` scopes the line lookup to one bani of a pothi page, where every bani
 // numbers its lines from 1. The single-bani Reader passes none.
+//
+// `isShown` says whether the audio panel is up. The single-bani player
+// unmounts with its panel, and the unmount clears the highlight, so it leaves
+// this at its default. A pothi's player stays mounted while the panel is put
+// away (Read), its audio playing on, so it says so here: without it, hiding the
+// panel looked like a pause, and a pause keeps the highlight.
 const useAudioSyncScroll = (
   progress,
   isPlaying,
   webViewRef,
   lyricsUrl,
   seekSyncRequest = null,
-  bani = null
+  bani = null,
+  isShown = true
 ) => {
   // Large remote-stream seeks can take 3-5 s for progress.position to reflect
   // the new target. Guard must outlast the worst-case buffering delay.
@@ -322,7 +329,7 @@ const useAudioSyncScroll = (
       }
       if (webViewRef?.current?.postMessage) {
         try {
-          if (!isPlaying && isAudioSyncScroll && baniLRC) {
+          if (!isPlaying && isShown && isAudioSyncScroll && baniLRC) {
             // Audio paused while still on the audio screen — cancel the
             // auto-clear timeout so the highlight stays visible, but don't
             // wipe it. It clears when the user leaves the audio screen.
@@ -336,7 +343,7 @@ const useAudioSyncScroll = (
         }
       }
     }
-  }, [isAudioSyncScroll, isPlaying, baniLRC]);
+  }, [isAudioSyncScroll, isPlaying, isShown, baniLRC]);
 
   // Clear highlight instantly when the audio player closes (unmounts).
   // Fires for any exit path: X button, Read nav tap, bani length change, etc.

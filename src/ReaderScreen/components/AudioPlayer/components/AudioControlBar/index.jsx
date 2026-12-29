@@ -40,6 +40,7 @@ import ActionComponents from "../ActionComponent";
 import AudioSettingsModal from "../AudioSettingsModal";
 import DownloadButton from "../DownloadButton";
 import MinimizePlayer from "../MinimizePlayer";
+import PlayerClock from "../PlayerClock";
 import ScrollViewComponent from "../ScrollViewComponent";
 
 // How far the back and forward buttons move. Their icons and labels say 10.
@@ -568,9 +569,6 @@ const AudioControlBar = ({
   // collapsed pill is absolutely positioned and contributes nothing to that
   // height, so its known footprint is used instead.
   const [footerHeight, setFooterHeight] = useState(0);
-  // The clock's width at its widest for this track, measured from an invisible copy, so
-  // the clock holds one width while it ticks and the name beside it never shifts.
-  const [clockWidth, setClockWidth] = useState(0);
   const handleFooterLayout = useCallback((e) => {
     setFooterHeight(e.nativeEvent.layout.height);
   }, []);
@@ -583,8 +581,6 @@ const AudioControlBar = ({
 
   const elapsedLabel = formatTime(safePosition);
   const durationLabel = sliderMax > 0 ? formatTime(sliderMax) : "0:00";
-  // Elapsed never has more digits than the length, so this is the widest the clock gets.
-  const widestClockLabel = `${durationLabel} / ${durationLabel}`;
 
   return (
     // onTouchStart here catches EVERY form and control in one place: the full
@@ -706,7 +702,7 @@ const AudioControlBar = ({
                   <CustomText style={styles.trackName}>{currentPlaying.displayName}</CustomText>
                 )}
               </View>
-              {/* Download indicator + elapsed / length — stay right-aligned as a unit */}
+              {/* Download indicator, right-aligned. The clock is under the seek bar. */}
               <View style={styles.trackMeta}>
                 {currentPlaying && (
                   <DownloadButton
@@ -716,23 +712,6 @@ const AudioControlBar = ({
                     baniId={baniID}
                   />
                 )}
-                <CustomText
-                  style={[
-                    styles.timestamp,
-                    styles.timestampWithColor,
-                    clockWidth > 0 && { minWidth: clockWidth },
-                  ]}
-                >
-                  {`${elapsedLabel} / ${durationLabel}`}
-                </CustomText>
-                <CustomText
-                  style={[styles.timestamp, styles.clockMeasure]}
-                  onLayout={(e) => setClockWidth(e.nativeEvent.layout.width)}
-                  accessibilityElementsHidden
-                  importantForAccessibility="no-hide-descendants"
-                >
-                  {widestClockLabel}
-                </CustomText>
               </View>
             </View>
 
@@ -755,6 +734,7 @@ const AudioControlBar = ({
                 thumbStyle={styles.sliderThumb}
               />
             </View>
+            <PlayerClock elapsed={elapsedLabel} duration={durationLabel} />
 
             {/* Their own row under the slider, so the slider keeps the full
               width: beside it, three buttons left it a sliver at the largest
