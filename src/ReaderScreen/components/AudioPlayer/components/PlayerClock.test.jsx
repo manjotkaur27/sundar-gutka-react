@@ -39,6 +39,12 @@ describe("PlayerClock", () => {
     expect(getByTestId("player-clock").props.accessibilityLabel).toBe("9:59 / 20:00");
   });
 
+  // It sits over the bottom of the seek bar's touch box.
+  it("lets touches through to the seek bar", () => {
+    const { getByTestId } = render(<PlayerClock elapsed="9:59" duration="20:00" />);
+    expect(getByTestId("player-clock").props.pointerEvents).toBe("none");
+  });
+
   // Both labels hold the length's width, so the elapsed time gaining a digit
   // (9:59 to 10:00) moves nothing.
   it("holds both labels at the measured width of the length", () => {

@@ -27,6 +27,9 @@ const PlayerClock = ({ elapsed, duration }) => {
     <View
       style={styles.clockRow}
       testID="player-clock"
+      // It overlaps the bottom of the seek bar's touch box (see clockRow), and
+      // only shows the time, so touches there go through to the seek bar.
+      pointerEvents="none"
       // Read as one, the way it reads on screen.
       accessible
       accessibilityLabel={`${elapsed} / ${duration}`}
