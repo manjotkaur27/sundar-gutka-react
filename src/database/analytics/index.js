@@ -3,6 +3,7 @@ export { accountKeyFor, currentAccountKey, ANONYMOUS_KEY } from "./accountDb";
 export { enqueueAnalyticsWrite } from "./queue";
 export {
   insertReadSession,
+  updateReadSession,
   getUnsyncedReadSessions,
   getAllReadSessions,
   getAllAudioSessions,
