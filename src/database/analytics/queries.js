@@ -65,6 +65,14 @@ export const insertReadSession = async ({
   );
 };
 
+// Brings a sitting's row up to date as the Reader saves it along the way; the
+// row is written once, by insertReadSession, on the sitting's first save.
+export const updateReadSession = async (id, { end_time, duration_seconds, completed }) =>
+  runQuery(
+    `UPDATE bani_read_history SET end_time = ?, duration_seconds = ?, completed = ? WHERE id = ?`,
+    [end_time, duration_seconds, completed ? 1 : 0, id]
+  );
+
 export const getUnsyncedReadSessions = async () => {
   const result = await runQuery(`SELECT * FROM bani_read_history WHERE sync_status = 0 LIMIT 100`);
   return rowsToArray(result);
