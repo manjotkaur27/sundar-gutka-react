@@ -20,6 +20,7 @@ import useReadingSession from "@common/hooks/useReadingSession";
 import { setNowPlaying } from "@common/nowPlaying";
 import { baniItems } from "@common/pothi/model";
 import { readerBanis, resolveBanis } from "@common/pothi/selectors";
+import { createPothiReadThrough, scrolledIntoEnd } from "@common/readThrough";
 import { flushPersistedState } from "@common/store";
 import { useNavBarSurface } from "@common/systemBars";
 import { useWebViewAvailable } from "@common/webViewAvailability";
@@ -50,6 +51,7 @@ import {
   PothiNavPill,
   ReaderScrollbar,
 } from "./components";
+import { isPreviewClip } from "./components/AudioPlayer/utils/audioDownloader";
 import { useBookmarks, useFetchShabad } from "./hooks";
 import createStyles from "./styles";
 import { loadHTML } from "./utils";
@@ -364,7 +366,9 @@ const Reader = ({ navigation, route }) => {
       screen: { kind: "bani", id, title, titleUni, pothiBanis },
       progressKeyFor: (track) =>
         String(store.getState().defaultAudio?.[id]?.id) === String(track.id) ? id : null,
-      // Any of its Sevadars, a preview too, is listening to this bani.
+      // Any of its Sevadars, a preview too, is listening to this bani. A
+      // preview clip is the first 15 seconds of a recording under the
+      // recording's own id, so it is marked: it never hears the bani through.
       listenFor: (track) => {
         const chosen = store.getState().defaultAudio?.[id];
         return {
@@ -373,6 +377,7 @@ const Reader = ({ navigation, route }) => {
           audioId: track.id ?? null,
           artistId: String(chosen?.id) === String(track.id) ? chosen.artistID ?? null : null,
           artistName: track.artist ?? null,
+          preview: isPreviewClip(track.url) || isPreviewClip(track.remoteUrl),
         };
       },
     });
@@ -593,6 +598,10 @@ const Reader = ({ navigation, route }) => {
   const [visibleFraction, setVisibleFraction] = useState(1);
   // Latest scroll % (0-100) for analytics — updated on every WebView scroll message
   const scrollPercentRef = useRef(0);
+  // Where the page was last reported, a position restore included, so the end
+  // counts as reached only when the reader scrolls down into it — not when the
+  // Reader opens at a saved position there, or the reader scrolls up from it.
+  const lastPercentRef = useRef(0);
 
   // iPad scroll guard: blocks spurious WebView scroll events during and shortly
   // after screen transitions (Bookmarks → Reader). WKWebView can fire scroll-to-0
@@ -660,12 +669,12 @@ const Reader = ({ navigation, route }) => {
 
   // A fresh bani starts at 0% progress. The Reader screen is REUSED across
   // banis (navigating to "Reader" swaps route.params without remounting), so
-  // without this reset scrollPercentRef keeps the PREVIOUS bani's value.
-  // useReadingSession reads that ref on blur to decide completion — so a stale
-  // >=95% from an already-read bani would falsely auto-mark the next bani
-  // "done" at 0 scroll. Reset the analytics ref and the progress bar on id change.
+  // without this reset scrollPercentRef keeps the PREVIOUS bani's value, and
+  // the next bani's scroll-depth event would report it. Reset the analytics ref
+  // and the progress bar on id change.
   useEffect(() => {
     scrollPercentRef.current = 0;
+    lastPercentRef.current = 0;
     atEdgeRef.current = false;
     scrollProgressAnim.setValue(0);
     // Back to "everything fits" until the new bani reports its own ratio, so the
@@ -895,44 +904,31 @@ const Reader = ({ navigation, route }) => {
 
   // Reading a pothi whole credits each of its banis as a single read of it
   // would: one reading session per bani, from when the reader enters it to
-  // when they leave it. A bani counts as read once the reader scrolls on past
-  // it into a later one, or leaves while its last line is on screen — the same
-  // "reached the end" a single bani is held to. Both are reported by the page
+  // when they leave it. A bani counts as read once the reader scrolls down to
+  // its last line, or on past it into a later one — the same "reached the end"
+  // a single bani is held to (readThrough). Both are reported by the page
   // (pothi-bani-, pothi-end-), and neither by a position restore.
-  const pothiPassedRef = useRef(new Set());
-  const pothiEndVisibleRef = useRef({});
-  // Read when the session is saved, not now: the getter answers for the bani
-  // this render is crediting, whatever has been reported since.
-  const sessionPercentRef = useMemo(() => {
-    if (!readingPothi) return scrollPercentRef;
-    const baniKey = pothiBaniKey;
-    return {
-      get current() {
-        if (baniKey === null) return 0;
-        const read =
-          pothiPassedRef.current.has(baniKey) || pothiEndVisibleRef.current[baniKey] === true;
-        return read ? 100 : 0;
-      },
-    };
-  }, [readingPothi, pothiBaniKey, scrollPercentRef]);
+  const pothiReadThrough = useMemo(() => createPothiReadThrough(), []);
+  const { markRead } = useReadingSession({
+    baniId: sessionBani ? sessionBani.id : null,
+    baniTitle: sessionBani ? sessionBani.titleUni || sessionBani.title : null,
+    navigation,
+  });
 
   const enterPothiBani = useCallback(
     (baniKey) => {
       if (!pothiOrder.has(baniKey)) return;
       const previous = pothiBaniKeyRef.current;
       if (previous === baniKey) return;
-      // Recorded before the switch, so the session being closed for it reads
-      // it as passed.
-      if (previous !== null && pothiOrder.get(baniKey) > pothiOrder.get(previous)) {
-        pothiPassedRef.current.add(previous);
-      }
-      // Coming back into a bani starts it again from where the reader now is.
-      pothiPassedRef.current.delete(baniKey);
-      pothiEndVisibleRef.current[baniKey] = false;
+      // Marked before the switch, while the session open is still the one for
+      // the bani being passed. Coming back into a bani starts a new sitting of
+      // it, unread until it reaches the end again.
+      const forward = previous !== null && pothiOrder.get(baniKey) > pothiOrder.get(previous);
+      if (pothiReadThrough.enter(baniKey, previous, forward)) markRead(previous);
       pothiBaniKeyRef.current = baniKey;
       setPothiBaniKey(baniKey);
     },
-    [pothiOrder]
+    [pothiOrder, pothiReadThrough, markRead]
   );
 
   // Once the pothi has loaded, reading starts in the bani the page opens in:
@@ -965,13 +961,6 @@ const Reader = ({ navigation, route }) => {
     }
     enterPothiBani(baniOfRow(currentElementIdRef.current) ?? String(readingPothi.banis[0].id));
   }, [readingPothi, shabad, enterPothiBani, pothiBaniByKey, pothiOrder]);
-
-  useReadingSession({
-    baniId: sessionBani ? sessionBani.id : null,
-    baniTitle: sessionBani ? sessionBani.titleUni || sessionBani.title : null,
-    navigation,
-    scrollPercentRef: sessionPercentRef,
-  });
 
   // Handle app state changes
   useEffect(() => {
@@ -1239,7 +1228,7 @@ const Reader = ({ navigation, route }) => {
       } else if (data.startsWith("pothi-end-")) {
         // "pothi-end-<bani>-<0|1>": whether that bani's last line is on screen.
         const [baniKey, visible] = data.slice("pothi-end-".length).split("-");
-        if (baniKey) pothiEndVisibleRef.current[baniKey] = visible === "1";
+        if (baniKey && pothiReadThrough.endShown(baniKey, visible === "1")) markRead(baniKey);
       } else if (data.includes("sequenceString-")) {
         const sequenceStringData = data.split("-")[1];
         dispatch(actions.setBookmarkSequenceString(sequenceStringData));
@@ -1251,6 +1240,7 @@ const Reader = ({ navigation, route }) => {
         // generic scroll-progress- branch below, whose prefix this also matches.)
         const pct = parseFloat(data.split("scroll-progress-restore-")[1]);
         if (Number.isFinite(pct)) {
+          lastPercentRef.current = Math.round(pct * 100);
           Animated.timing(scrollProgressAnim, {
             toValue: pct,
             duration: 0,
@@ -1267,7 +1257,14 @@ const Reader = ({ navigation, route }) => {
             duration: 0,
             useNativeDriver: false,
           }).start();
-          scrollPercentRef.current = Math.round(pct * 100);
+          const percent = Math.round(pct * 100);
+          const previous = lastPercentRef.current;
+          lastPercentRef.current = percent;
+          scrollPercentRef.current = percent;
+          // Scrolling down into the end reads the bani, for the rest of the
+          // sitting. A pothi read whole scrolls as one page, so its banis go by
+          // pothi-end- instead.
+          if (!readingPothi && scrolledIntoEnd(previous, percent)) markRead(id);
           // Leaving the edge hands the bars back to the idle auto-hide.
           if (pct > 0 && pct < 1) atEdgeRef.current = false;
         }
@@ -1292,6 +1289,9 @@ const Reader = ({ navigation, route }) => {
       saveScrollPosition,
       handleTukLongPress,
       enterPothiBani,
+      readingPothi,
+      markRead,
+      pothiReadThrough,
     ]
   );
 

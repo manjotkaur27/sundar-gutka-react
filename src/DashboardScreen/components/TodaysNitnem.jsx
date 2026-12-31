@@ -6,6 +6,7 @@ import { useNavigation } from "@react-navigation/native";
 import PropTypes from "prop-types";
 import { Text as UIText } from "@common/components/ui";
 import useBaniLookup from "@common/hooks/useBaniLookup";
+import nitnemAutoCompletions from "@common/nitnem/completions";
 import nitnemSelection from "@common/nitnem/selection";
 import { defaultPothi } from "@common/pothi/model";
 import { CustomText, STRINGS, constant, actions, logError, trackDashboardEvent } from "@common";
@@ -349,29 +350,23 @@ const TodaysNitnem = ({ refreshKey = 0 }) => {
 
   // Single source of truth for what's done today: the persisted `completed`
   // list. It holds both manual ticks (TOGGLE_NITNEM_DONE) and auto-detected
-  // 95%-scroll reads (folded in by markNitnemAutoDone below), so a manual
-  // un-tick actually sticks instead of being re-added from a live DB read.
+  // completions (folded in by markNitnemAutoDone below), so a manual un-tick
+  // actually sticks instead of being re-added from a live DB read.
   const doneSet = useMemo(() => new Set(completed?.[today] ?? []), [completed, today]);
 
-  // Auto-completion is 95%-scroll ONLY. useReadingSession marks a read
-  // `completed` once the scroll crosses 95% — and with audio sync-scroll on,
-  // the text auto-scrolls as it plays, so listening to the end hits 95% and
-  // records a read completion too. There is deliberately no separate
-  // listen-duration path. Detected ids are merged into the persisted `completed`
-  // list (so they survive reinstall + cloud sync); markNitnemAutoDone never
-  // resurrects an id the user has since manually un-ticked (see autoSeeded).
+  // A bani completes on its own when it is read through — useReadingSession
+  // marks a sitting `completed` once the scroll crosses 95% — or heard
+  // through, wherever it played (listeningRecorder). A listen that was the
+  // same paath as a sitting completes the sitting, so both come back as one.
+  // Detected ids are merged into the persisted `completed` list (so they
+  // survive reinstall + cloud sync); markNitnemAutoDone never resurrects an id
+  // the user has since manually un-ticked (see autoSeeded).
   useEffect(() => {
     let active = true;
     getDayDetail(today)
-      .then(({ reads }) => {
+      .then((day) => {
         if (!active) return;
-        // Carry WHEN each read completed, not just which bani. The reducer
-        // needs it to tell this same read being re-reported on every refocus
-        // (must not undo an un-tick) from a genuinely new one after an un-tick
-        // (must count) — see MARK_NITNEM_AUTO_DONE.
-        const ids = reads
-          .filter((r) => r.completed)
-          .map((r) => ({ id: r.bani_id, at: r.completed_at ?? null }));
+        const ids = nitnemAutoCompletions(day);
         if (ids.length > 0) dispatch(actions.markNitnemAutoDone(today, ids));
       })
       .catch(logError);

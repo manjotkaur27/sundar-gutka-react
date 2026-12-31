@@ -26,9 +26,10 @@ const owners = new Map();
  *   kept (a Sevadar's preview, say).
  * @param {(track: object) => ({ baniId: number|string, baniTitle: string|null,
  *   audioId: string|number|null, artistId: string|number|null,
- *   artistName: string|null } | null)} [owner.listenFor] the bani that playing
- *   `track` is listening to, for listeningRecorder; null when it is not
- *   listening (a pothi's ting).
+ *   artistName: string|null, preview?: boolean } | null)} [owner.listenFor] the
+ *   bani that playing `track` is listening to, for listeningRecorder; null
+ *   when it is not listening (a pothi's ting). `preview` marks a clip of the
+ *   recording rather than the recording, which never hears the bani through.
  */
 export const setNowPlaying = (key, owner) => {
   owners.delete(key);

@@ -157,3 +157,73 @@ describe("player calls without a player", () => {
     expect(log.logError).toHaveBeenCalledTimes(1);
   });
 });
+
+// RNTP's updateOptions replaces the options instead of merging them: a call
+// that leaves out progressUpdateEventInterval stops progress events on both
+// platforms, and on Android one that leaves out the android block lets the
+// player keep playing after the app is swiped away. Hiding the controls for a
+// track preview must therefore resend everything else unchanged.
+describe("player options", () => {
+  const fresh = () => {
+    jest.clearAllMocks();
+    let mods;
+    jest.isolateModules(() => {
+      mods = {
+        utils: require("./TrackPlayerUtils"),
+        player: require("react-native-track-player").default,
+      };
+    });
+    return mods;
+  };
+  const lastOptions = (player) => player.updateOptions.mock.calls.at(-1)[0];
+
+  beforeEach(() => {
+    AppState.currentState = "active";
+  });
+
+  it("sets the player up with progress events, full controls and stop-on-kill", async () => {
+    const { utils, player } = fresh();
+    await utils.TrackPlayerSetup();
+
+    expect(lastOptions(player)).toEqual(
+      expect.objectContaining({
+        progressUpdateEventInterval: 2,
+        capabilities: ["Play", "Pause", "SkipToNext", "SkipToPrevious", "Stop"],
+        compactCapabilities: ["Play", "Pause", "SkipToNext"],
+        android: expect.objectContaining({
+          appKilledPlaybackBehavior: "StopPlaybackAndRemoveNotification",
+        }),
+      })
+    );
+  });
+
+  it("hides the controls and keeps every other option", async () => {
+    const { utils, player } = fresh();
+    await utils.TrackPlayerSetup();
+    const setUp = lastOptions(player);
+
+    await utils.setPlayerControls(false);
+
+    expect(lastOptions(player)).toEqual({ ...setUp, capabilities: [], compactCapabilities: [] });
+  });
+
+  it("brings the controls back exactly as set up", async () => {
+    const { utils, player } = fresh();
+    await utils.TrackPlayerSetup();
+    const setUp = lastOptions(player);
+
+    await utils.setPlayerControls(false);
+    await utils.setPlayerControls(true);
+
+    expect(player.updateOptions).toHaveBeenCalledTimes(3);
+    expect(lastOptions(player)).toEqual(setUp);
+  });
+
+  it("leaves the options alone while there is no player", async () => {
+    const { utils, player } = fresh();
+
+    await utils.setPlayerControls(false);
+
+    expect(player.updateOptions).not.toHaveBeenCalled();
+  });
+});

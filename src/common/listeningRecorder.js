@@ -4,19 +4,36 @@ import {
   addAudioSessionSeconds,
   currentAccountKey,
   insertAudioSession,
+  markAudioSessionCompleted,
   upsertDailyActivity,
 } from "../database/analytics";
 import { requestPush } from "../services/dashboard/syncSignal";
 import { splitSpanByLocalDay } from "../services/streakDays";
 import { trackAudioCompleted, trackAudioStarted } from "./firebase/analytics";
 import { logError, logMessage } from "./firebase/crashlytics";
+import {
+  addHeard,
+  forgetHeard,
+  isHeardThrough,
+  isPlayedStep,
+  keepHeard,
+  keptHeard,
+} from "./listenCoverage";
 import { nowPlayingFor } from "./nowPlaying";
+import { countListenWithSitting } from "./readingSittings";
 
 // How much play may go unsaved. The player reports its progress every 2 s
 // while it plays, so the save comes on the first report after this.
 export const SAVE_EVERY_MS = 10000;
 
+// After a listen was heard through, a place back within this share of the
+// start is the bani played again, and a new listen.
+export const RESTART_SHARE = 0.1;
+
 const STOPPED = new Set([State.Paused, State.Stopped, State.Ended, State.None, State.Error]);
+
+// The recording a listen is of, for what has been heard of it (listenCoverage).
+const heardKey = (who) => `${who.baniId}:${who.audioId ?? ""}`;
 
 /**
  * Records the time the audio in the player plays, for the bani it is — a
@@ -35,21 +52,34 @@ const STOPPED = new Set([State.Paused, State.Stopped, State.Ended, State.None, S
  * listening as it goes: every few seconds of play, on a pause or stop, as the
  * track changes, and as the app goes to the background.
  *
+ * A listen that hears the bani through (listenCoverage) completes it, as
+ * reading it through does: its row is marked completed, unless it was the same
+ * paath as a sitting on the bani's own page, which then counts it once
+ * (readingSittings).
+ *
  * Which bani a track is comes from the screen that put it in the player
  * (`listenFor` on its nowPlaying owner); a track no screen claims, or one with
  * no recording (a pothi's ting), is not listening.
  *
+ * @param {object} [store] the app's store, for the playback speed.
  * @returns {Function} stops it.
  */
-const startListeningRecorder = () => {
+const startListeningRecorder = (store) => {
   // The listen in progress: { track, who, rowId, account, msByDay, savedByDay,
-  // savedSeconds, startTracked, savedAt }. `who` is
-  // { baniId, baniTitle, audioId, artistId, artistName } once known.
+  // savedSeconds, startTracked, savedAt, startedAt, heard, position,
+  // positionAt, rate, duration, heardThrough, ownCompleted, completedSaved,
+  // tookUpHeard }. `who` is { baniId, baniTitle, audioId, artistId,
+  // artistName } once known.
   let listen = null;
   let playing = false;
   let playingSince = null;
   // Writes for one listen run in order, so its row exists before it grows.
   let writes = Promise.resolve();
+
+  const rateNow = () => {
+    const rate = Number(store?.getState?.()?.audioPlaybackSpeed);
+    return rate > 0 ? rate : 1;
+  };
 
   const identify = (track) => {
     try {
@@ -57,6 +87,28 @@ const startListeningRecorder = () => {
     } catch (_) {
       return null;
     }
+  };
+
+  // Adds what was heard of this recording before — a listen the system ended,
+  // or one left and picked up again — once the listen knows its bani.
+  const takeUpHeard = () => {
+    const current = listen;
+    if (!current?.who || current.tookUpHeard) return;
+    current.tookUpHeard = true;
+    keptHeard(heardKey(current.who), current.startedAt)
+      .then((ranges) => {
+        if (listen !== current || current.heardThrough) return;
+        current.heard = ranges.reduce((all, [from, to]) => addHeard(all, from, to), current.heard);
+      })
+      .catch(() => {});
+  };
+
+  const knowWho = () => {
+    if (!listen) return false;
+    if (!listen.who) listen.who = identify(listen.track);
+    if (!listen.who) return false;
+    takeUpHeard();
+    return true;
   };
 
   const markStarted = () => {
@@ -70,7 +122,7 @@ const startListeningRecorder = () => {
   const begin = (track, now) => {
     listen = {
       track,
-      who: identify(track),
+      who: null,
       rowId: null,
       account: null,
       msByDay: {},
@@ -78,12 +130,26 @@ const startListeningRecorder = () => {
       savedSeconds: 0,
       startTracked: false,
       savedAt: now,
+      startedAt: now,
+      heard: [],
+      position: null,
+      positionAt: null,
+      rate: rateNow(),
+      duration: 0,
+      heardThrough: false,
+      ownCompleted: false,
+      completedSaved: false,
+      tookUpHeard: false,
     };
+    knowWho();
   };
 
   const startSegment = (now) => {
     if (!listen) return;
     playingSince = now;
+    // Time paused is not time the place could move in: a seek made while
+    // paused is judged against the play since.
+    listen.positionAt = now;
     markStarted();
   };
 
@@ -101,9 +167,13 @@ const startListeningRecorder = () => {
     writes = writes
       .then(async () => {
         const account = currentAccountKey();
+        // Read as the write runs, so a listen heard through since it was
+        // queued is saved with it.
+        const completed = entry.ownCompleted;
         // A sign-in or sign-out mid-listen moves to another account's history.
         if (entry.rowId == null || entry.account !== account) {
           const { who } = entry;
+          const first = entry.rowId == null;
           const result = await insertAudioSession({
             audio_id: who.audioId ?? null,
             bani_id: who.baniId,
@@ -111,11 +181,23 @@ const startListeningRecorder = () => {
             artist_id: who.artistId ?? null,
             artist_name: who.artistName ?? null,
             duration_played: seconds,
-            completed: false,
+            // Counted once: a completion already saved stays with the row
+            // that has it.
+            completed: completed && !entry.completedSaved,
+            // A listen is its start's, as a sitting is (getDayDetail).
+            created_at: Math.floor((first ? entry.startedAt : Date.now()) / 1000),
           });
-          Object.assign(entry, { rowId: result?.insertId ?? null, account });
+          Object.assign(entry, {
+            rowId: result?.insertId ?? null,
+            account,
+            completedSaved: completed,
+          });
         } else {
-          await addAudioSessionSeconds(entry.rowId, seconds);
+          if (seconds > 0) await addAudioSessionSeconds(entry.rowId, seconds);
+          if (completed && !entry.completedSaved) {
+            await markAudioSessionCompleted(entry.rowId);
+            Object.assign(entry, { completedSaved: true });
+          }
         }
         await Promise.all(
           days.map(({ date, delta }) =>
@@ -133,9 +215,11 @@ const startListeningRecorder = () => {
   const save = (now, { last = false } = {}) => {
     if (!listen) return false;
     listen.savedAt = now;
-    if (!listen.who) listen.who = identify(listen.track);
-    if (!listen.who) return false;
+    if (!knowWho()) return false;
     markStarted();
+    if (!listen.who.preview && !listen.heardThrough && listen.heard.length > 0) {
+      keepHeard(heardKey(listen.who), listen.heard, now);
+    }
     const toSeconds = last ? Math.round : Math.floor;
     const days = Object.keys(listen.msByDay)
       .sort()
@@ -171,6 +255,59 @@ const startListeningRecorder = () => {
     const saved = save(now);
     if (playing) startSegment(now);
     return saved;
+  };
+
+  // The bani heard through: it counts once, with the sitting on its page it
+  // was the same paath as, if any, or else as this listen.
+  const hearThrough = (now) => {
+    listen.heardThrough = true;
+    forgetHeard(heardKey(listen.who));
+    const outcome = countListenWithSitting(listen.who.baniId, listen.startedAt, now);
+    if (outcome !== "own") return;
+    listen.ownCompleted = true;
+    if (!checkpoint(now)) write(listen, [], 0);
+    requestPush("listening-session");
+  };
+
+  // Follows the place in the recording: each step that is the audio playing
+  // adds the part it covered to what has been heard; a seek adds nothing.
+  const hear = ({ position, duration }, now) => {
+    if (!listen || !Number.isFinite(position)) return;
+    if (Number.isFinite(duration) && duration > 0) listen.duration = duration;
+    if (
+      listen.heardThrough &&
+      listen.position != null &&
+      position < listen.position &&
+      position <= listen.duration * RESTART_SHARE
+    ) {
+      const { track } = listen;
+      if (end(now)) requestPush("listening-session");
+      begin(track, now);
+      startSegment(now);
+    }
+    const rate = rateNow();
+    if (
+      listen.position != null &&
+      listen.positionAt != null &&
+      isPlayedStep({
+        from: listen.position,
+        to: position,
+        elapsedMs: now - listen.positionAt,
+        // The faster of the two, for a speed changed between the reports.
+        rate: Math.max(rate, listen.rate),
+      })
+    ) {
+      listen.heard = addHeard(listen.heard, listen.position, position);
+    }
+    Object.assign(listen, { position, positionAt: now, rate });
+    if (
+      !listen.heardThrough &&
+      knowWho() &&
+      !listen.who.preview &&
+      isHeardThrough(listen.heard, position, listen.duration)
+    ) {
+      hearThrough(now);
+    }
   };
 
   const startPlaying = (now) => {
@@ -214,13 +351,14 @@ const startListeningRecorder = () => {
       begin(track, now);
       if (playing) startSegment(now);
     }),
-    TrackPlayer.addEventListener(Event.PlaybackProgressUpdated, () => {
+    TrackPlayer.addEventListener(Event.PlaybackProgressUpdated, (progress) => {
       const now = Date.now();
       // Reported only while playing: a start this missed is taken up here.
       if (!playing) {
         startPlaying(now);
         return;
       }
+      hear(progress, now);
       if (listen && now - listen.savedAt >= SAVE_EVERY_MS) checkpoint(now);
     }),
     TrackPlayer.addEventListener(Event.PlaybackQueueEnded, () => {

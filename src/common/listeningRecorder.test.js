@@ -1,9 +1,12 @@
 /* eslint-env jest */
 import { AppState } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { requestPush } from "../services/dashboard/syncSignal";
 import { trackAudioCompleted, trackAudioStarted } from "./firebase/analytics";
+import { keptHeard, resetKeptHeard } from "./listenCoverage";
 import startListeningRecorder, { SAVE_EVERY_MS } from "./listeningRecorder";
 import { clearNowPlaying, setNowPlaying } from "./nowPlaying";
+import { markSittingComplete, openSitting, resetSittings } from "./readingSittings";
 
 const mockListeners = {};
 const mockPlayer = { track: null };
@@ -41,10 +44,12 @@ const mockInsert = jest.fn(() => {
   return Promise.resolve({ insertId: mockRowId });
 });
 const mockAdd = jest.fn(() => Promise.resolve());
+const mockMark = jest.fn(() => Promise.resolve());
 const mockDay = jest.fn(() => Promise.resolve());
 jest.mock("../database/analytics", () => ({
   insertAudioSession: (...a) => mockInsert(...a),
   addAudioSessionSeconds: (...a) => mockAdd(...a),
+  markAudioSessionCompleted: (...a) => mockMark(...a),
   upsertDailyActivity: (...a) => mockDay(...a),
   currentAccountKey: () => mockAccount,
 }));
@@ -125,15 +130,51 @@ const ownPothi = () =>
     },
   });
 
+// The rows a listen heard through was saved on, by id.
+const completedRows = () => {
+  const ids = new Set(mockMark.mock.calls.map(([id]) => id));
+  mockInsert.mock.calls.forEach(([row], i) => {
+    if (row.completed) ids.add(i + 1);
+  });
+  return [...ids].sort();
+};
+
+// A ten-minute recording, and the place the player is at in it.
+const LENGTH = 600;
+let place = 0;
+let mockSpeed = 1;
+const mockStore = { getState: () => ({ audioPlaybackSpeed: mockSpeed }) };
+
+// Plays on to `to` seconds into the recording at `speed`, reporting the place
+// every `every` seconds of play, as the player does every 2 s.
+const playTo = async (to, { speed = mockSpeed, every = 2 } = {}) => {
+  while (place < to) {
+    const step = Math.min(every * speed, to - place);
+    now += (step / speed) * 1000;
+    place += step;
+    // eslint-disable-next-line no-await-in-loop
+    await fire("progress", { position: place, duration: LENGTH });
+  }
+};
+// A seek: the place moves and no time passes.
+const seekTo = (to) => {
+  place = to;
+};
+
 let mockAppStateListener;
 let stop;
 let spies;
 
-beforeEach(() => {
+beforeEach(async () => {
   jest.clearAllMocks();
   mockRowId = 0;
   mockAccount = "anon";
   mockPlayer.track = null;
+  mockSpeed = 1;
+  place = 0;
+  await AsyncStorage.clear();
+  resetKeptHeard();
+  resetSittings();
   at(0);
   spies = [
     jest.spyOn(Date, "now").mockImplementation(() => now),
@@ -142,7 +183,7 @@ beforeEach(() => {
       return { remove: jest.fn() };
     }),
   ];
-  stop = startListeningRecorder();
+  stop = startListeningRecorder(mockStore);
 });
 
 afterEach(() => {
@@ -312,5 +353,207 @@ describe("listeningRecorder", () => {
       [77, 12],
       [77, 12],
     ]);
+  });
+});
+
+describe("a listen heard through", () => {
+  const listenToJapji = async () => {
+    ownBani();
+    await changeTrack(JAPJI);
+    await play();
+  };
+
+  it("completes the bani once, at normal speed", async () => {
+    await listenToJapji();
+    await playTo(530);
+    expect(completedRows()).toEqual([]);
+    await playTo(560);
+    expect(completedRows()).toEqual([1]);
+    expect(requestPush).toHaveBeenCalledWith("listening-session");
+    await playTo(600);
+    await fire("queue-ended", {});
+    expect(completedRows()).toEqual([1]);
+    expect(mockInsert).toHaveBeenCalledTimes(1);
+  });
+
+  // A Sevadar's preview is a 15-second clip played under the recording's id.
+  it("never completes a preview clip heard to its end, nor keeps its progress", async () => {
+    setNowPlaying("bani-77", {
+      matches: (track) => track.id === 77,
+      listenFor: (track) => ({
+        baniId: 77,
+        baniTitle: "ਜਪੁਜੀ ਸਾਹਿਬ",
+        audioId: track.id,
+        artistId: null,
+        artistName: track.artist,
+        preview: true,
+      }),
+    });
+    await changeTrack(JAPJI);
+    await play();
+    for (let second = 1; second <= 15; second += 1) {
+      now += 1000;
+      // eslint-disable-next-line no-await-in-loop
+      await fire("progress", { position: second, duration: 15 });
+    }
+    await fire("queue-ended", {});
+
+    expect(completedRows()).toEqual([]);
+    expect(history()).toEqual([[77, 15]]);
+    expect(await keptHeard("77:77", now)).toEqual([]);
+  });
+
+  it("completes it at a faster speed too", async () => {
+    mockSpeed = 1.5;
+    await listenToJapji();
+    await playTo(560);
+    expect(completedRows()).toEqual([1]);
+  });
+
+  it("still completes with small seeks along the way", async () => {
+    await listenToJapji();
+    await playTo(100);
+    seekTo(108);
+    await playTo(300);
+    seekTo(290);
+    await playTo(400);
+    seekTo(405);
+    await playTo(560);
+    expect(completedRows()).toEqual([1]);
+  });
+
+  it("does not complete when the end was jumped to", async () => {
+    await listenToJapji();
+    await playTo(30);
+    seekTo(560);
+    await playTo(600);
+    await fire("queue-ended", {});
+    expect(completedRows()).toEqual([]);
+  });
+
+  it("does not complete when skipped through ten seconds at a time", async () => {
+    await listenToJapji();
+    while (place < 590) {
+      // eslint-disable-next-line no-await-in-loop
+      await playTo(place + 2);
+      seekTo(place + 10);
+    }
+    expect(completedRows()).toEqual([]);
+  });
+
+  it("counts a part played twice once", async () => {
+    await listenToJapji();
+    await playTo(240);
+    seekTo(0);
+    await playTo(240);
+    seekTo(540);
+    await playTo(600);
+    expect(completedRows()).toEqual([]);
+  });
+
+  it("counts reports the system held back while the app was in the background", async () => {
+    await listenToJapji();
+    mockAppStateListener("background");
+    await playTo(560, { every: 40 });
+    expect(completedRows()).toEqual([1]);
+  });
+
+  it("does not take a seek made while paused for play", async () => {
+    await listenToJapji();
+    await playTo(100);
+    await pause();
+    now += 10 * 60 * 1000;
+    seekTo(500);
+    await play();
+    await playTo(600);
+    expect(completedRows()).toEqual([]);
+  });
+
+  it("counts again when played again from the start", async () => {
+    await listenToJapji();
+    await playTo(560);
+    seekTo(0);
+    await playTo(560);
+    expect(completedRows()).toEqual([1, 2]);
+    expect(mockInsert).toHaveBeenCalledTimes(2);
+  });
+
+  it("takes up what was heard before the app was ended", async () => {
+    await listenToJapji();
+    await playTo(320);
+    await settle();
+    // The system ends the app; it starts again and the listen picks up.
+    stop();
+    resetKeptHeard();
+    stop = startListeningRecorder(mockStore);
+    mockPlayer.track = null;
+    await changeTrack(JAPJI);
+    await play();
+    now += 60 * 1000;
+    await playTo(560);
+    expect(completedRows()).toEqual([2]);
+  });
+
+  it("forgets what was heard once it is heard through", async () => {
+    await listenToJapji();
+    await playTo(560);
+    await fire("queue-ended", {});
+    await settle();
+    resetKeptHeard();
+    await changeTrack(JAPJI);
+    await play();
+    seekTo(500);
+    await playTo(560);
+    expect(completedRows()).toEqual([1]);
+  });
+
+  it("completes the Reader's sitting it played along with, not a second time", async () => {
+    let credited = 0;
+    openSitting(77, {
+      now,
+      isComplete: () => false,
+      credit: () => {
+        credited += 1;
+      },
+    });
+    await listenToJapji();
+    await playTo(600);
+    expect(credited).toBe(1);
+    expect(completedRows()).toEqual([]);
+  });
+
+  it("counts on its own when the sitting was read through before it began", async () => {
+    const sitting = openSitting(77, { now, isComplete: () => true, credit: jest.fn() });
+    markSittingComplete(sitting, now);
+    now += 60 * 1000;
+    await listenToJapji();
+    await playTo(560);
+    expect(sitting.credit).not.toHaveBeenCalled();
+    expect(completedRows()).toEqual([1]);
+  });
+
+  it("dates its row from when it began", async () => {
+    at(5);
+    await listenToJapji();
+    await playTo(40);
+    expect(mockInsert.mock.calls[0][0].created_at).toBe(Math.floor((START + 5000) / 1000));
+  });
+
+  it("is not completed again on the next account's row", async () => {
+    await listenToJapji();
+    await playTo(560);
+    mockAccount = "acct-1";
+    await playTo(590);
+    expect(mockInsert).toHaveBeenCalledTimes(2);
+    expect(mockInsert.mock.calls[1][0].completed).toBe(false);
+    expect(completedRows()).toEqual([1]);
+  });
+
+  it("never completes audio no screen claims", async () => {
+    await changeTrack({ id: "preview" });
+    await play();
+    await playTo(600);
+    expect(completedRows()).toEqual([]);
+    expect(mockInsert).not.toHaveBeenCalled();
   });
 });
