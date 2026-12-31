@@ -1,15 +1,10 @@
 /* eslint-env jest */
 import { AppState } from "react-native";
 import { act, renderHook } from "@testing-library/react-native";
+import { countListenWithSitting, resetSittings } from "../readingSittings";
+import useReadingSession from "./useReadingSession";
 
-import useReadingSession, { READ_SAVE_EVERY_MS } from "./useReadingSession";
-
-const mockInsertReadSession = jest.fn();
-const mockUpdateReadSession = jest.fn(() => Promise.resolve());
-const mockUpsertDailyActivity = jest.fn(() => Promise.resolve());
-const mockIncrementBaniReadCount = jest.fn(() => Promise.resolve());
-const mockRequestPush = jest.fn();
-let mockAccount = "anon";
+const mockInsertReadSession = jest.fn(() => Promise.resolve());
 
 jest.mock("@common", () => ({
   logError: jest.fn(),
@@ -17,44 +12,26 @@ jest.mock("@common", () => ({
 }));
 
 jest.mock("../../database/analytics", () => ({
-  currentAccountKey: () => mockAccount,
   insertReadSession: (...a) => mockInsertReadSession(...a),
-  updateReadSession: (...a) => mockUpdateReadSession(...a),
-  upsertDailyActivity: (...a) => mockUpsertDailyActivity(...a),
-  incrementBaniReadCount: (...a) => mockIncrementBaniReadCount(...a),
+  upsertDailyActivity: jest.fn(() => Promise.resolve()),
+  incrementBaniReadCount: jest.fn(() => Promise.resolve()),
+  enqueueAnalyticsWrite: (fn) => fn(),
 }));
 
 jest.mock("../../services/dashboard/syncSignal", () => ({
-  requestPush: (...a) => mockRequestPush(...a),
+  requestPush: jest.fn(),
 }));
 
 const T0 = new Date("2026-08-20T10:00:00Z").getTime();
 
 const savedBanis = () => mockInsertReadSession.mock.calls.map(([row]) => row.bani_id);
-
-// Seconds of reading added to each day, across every save.
-const readingByDay = () =>
-  mockUpsertDailyActivity.mock.calls.reduce((byDay, [{ date, reading_seconds_delta: s }]) => {
-    // eslint-disable-next-line no-param-reassign
-    byDay[date] = (byDay[date] ?? 0) + s;
-    return byDay;
-  }, {});
-
-// The saves of one sitting run one after another on a promise chain.
-const flush = () =>
-  act(async () => {
-    for (let i = 0; i < 10; i += 1) {
-      // eslint-disable-next-line no-await-in-loop
-      await Promise.resolve();
-    }
-  });
+const savedCompleted = () => mockInsertReadSession.mock.calls.map(([row]) => row.completed);
 
 describe("useReadingSession", () => {
   let listeners;
   let focused;
   let navigation;
   let appStateChange;
-  let nextRowId;
 
   const render = (baniId) =>
     renderHook(
@@ -63,7 +40,6 @@ describe("useReadingSession", () => {
           baniId: id,
           baniTitle: `bani ${id}`,
           navigation,
-          scrollPercentRef: { current: 0 },
         }),
       { initialProps: { id: baniId } }
     );
@@ -71,8 +47,6 @@ describe("useReadingSession", () => {
   beforeEach(() => {
     listeners = {};
     focused = true;
-    mockAccount = "anon";
-    nextRowId = 1;
     navigation = {
       addListener: (event, cb) => {
         listeners[event] = cb;
@@ -84,16 +58,8 @@ describe("useReadingSession", () => {
       appStateChange = cb;
       return { remove: () => {} };
     });
-    mockInsertReadSession.mockReset();
-    mockInsertReadSession.mockImplementation(() => {
-      const insertId = nextRowId;
-      nextRowId += 1;
-      return Promise.resolve({ insertId });
-    });
-    mockUpdateReadSession.mockClear();
-    mockUpsertDailyActivity.mockClear();
-    mockIncrementBaniReadCount.mockClear();
-    mockRequestPush.mockClear();
+    mockInsertReadSession.mockClear();
+    resetSittings();
     jest.useFakeTimers();
     jest.setSystemTime(T0);
   });
@@ -103,34 +69,31 @@ describe("useReadingSession", () => {
     jest.restoreAllMocks();
   });
 
-  it("records the bani being left and times the new one when it swaps in place", async () => {
+  it("records the bani being left and times the new one when it swaps in place", () => {
     const { rerender } = render(1);
 
     jest.setSystemTime(T0 + 60_000);
     // A pothi's Previous / Next changes the params only: no focus, no blur.
     rerender({ id: 2 });
-    await flush();
     expect(savedBanis()).toEqual([1]);
     expect(mockInsertReadSession.mock.calls[0][0].duration_seconds).toBe(60);
 
     jest.setSystemTime(T0 + 90_000);
     act(() => listeners.blur());
-    await flush();
     expect(savedBanis()).toEqual([1, 2]);
     expect(mockInsertReadSession.mock.calls[1][0].duration_seconds).toBe(30);
   });
 
-  it("does not start timing while another screen is on top", async () => {
+  it("does not start timing while another screen is on top", () => {
     focused = false;
     const { rerender } = render(1);
     jest.setSystemTime(T0 + 60_000);
     rerender({ id: 2 });
     act(() => listeners.blur());
-    await flush();
     expect(savedBanis()).toEqual([]);
   });
 
-  it("records one session however many exit signals fire", async () => {
+  it("records one session however many exit signals fire", () => {
     const { unmount } = render(1);
     jest.setSystemTime(T0 + 45_000);
     act(() => {
@@ -138,123 +101,126 @@ describe("useReadingSession", () => {
       listeners.blur();
     });
     unmount();
-    await flush();
     expect(savedBanis()).toEqual([1]);
-    expect(mockIncrementBaniReadCount).toHaveBeenCalledTimes(1);
   });
 
-  it("records nothing while there is no bani yet, then times the one that arrives", async () => {
+  it("records nothing while there is no bani yet, then times the one that arrives", () => {
     // A pothi read as one scroll has no current bani until its contents load.
     const { rerender } = render(null);
     jest.setSystemTime(T0 + 30_000);
     act(() => listeners.blur());
-    await flush();
     expect(savedBanis()).toEqual([]);
 
     rerender({ id: 3 });
     jest.setSystemTime(T0 + 50_000);
     act(() => listeners.blur());
-    await flush();
     expect(savedBanis()).toEqual([3]);
     expect(mockInsertReadSession.mock.calls[0][0].duration_seconds).toBe(20);
   });
 
-  it("saves the reading while the Reader stays open, so an app that is ended keeps it", async () => {
+  it("saves nothing while the Reader stays open, only when it is left", () => {
     render(1);
+    act(() => jest.advanceTimersByTime(10 * 60_000));
+    expect(savedBanis()).toEqual([]);
 
-    // Three periodic saves and no exit signal: the app is ended right after.
-    for (let i = 0; i < 3; i += 1) {
-      act(() => jest.advanceTimersByTime(READ_SAVE_EVERY_MS));
-      // eslint-disable-next-line no-await-in-loop
-      await flush();
-    }
-
-    expect(mockInsertReadSession).toHaveBeenCalledTimes(1);
-    expect(mockUpdateReadSession).toHaveBeenCalledTimes(2);
-    expect(mockUpdateReadSession.mock.calls[1]).toEqual([
-      1,
-      expect.objectContaining({ duration_seconds: 90 }),
-    ]);
-    expect(readingByDay()).toEqual({ "2026-08-20": 90 });
-    expect(mockIncrementBaniReadCount).toHaveBeenCalledTimes(1);
-    // Only the end of a sitting asks for a push.
-    expect(mockRequestPush).not.toHaveBeenCalled();
-  });
-
-  it("adds only what the periodic saves left over when the sitting ends", async () => {
-    render(1);
-    act(() => jest.advanceTimersByTime(READ_SAVE_EVERY_MS * 2));
-    await flush();
-
-    jest.setSystemTime(Date.now() + 12_400);
     act(() => listeners.blur());
-    await flush();
-
-    // One row for the sitting, brought up to its full length.
-    expect(mockInsertReadSession).toHaveBeenCalledTimes(1);
-    const lastUpdate = mockUpdateReadSession.mock.calls.at(-1);
-    expect(lastUpdate).toEqual([1, expect.objectContaining({ duration_seconds: 72 })]);
-    // The day's reading adds up to exactly the sitting.
-    expect(readingByDay()).toEqual({ "2026-08-20": 72 });
-    expect(mockIncrementBaniReadCount).toHaveBeenCalledTimes(1);
-    expect(mockRequestPush).toHaveBeenCalledTimes(1);
+    expect(savedBanis()).toEqual([1]);
   });
 
-  it("saves on iOS's inactive state and carries on timing the same sitting", async () => {
+  it("is not read until it is reported read through", () => {
     render(1);
-    jest.setSystemTime(T0 + 40_000);
-    act(() => appStateChange("inactive"));
-    await flush();
-    expect(readingByDay()).toEqual({ "2026-08-20": 40 });
+    jest.setSystemTime(T0 + 60_000);
+    act(() => listeners.blur());
+    expect(savedCompleted()).toEqual([false]);
+  });
 
-    // Back from the app switcher without leaving: the same sitting goes on.
-    act(() => appStateChange("active"));
-    jest.setSystemTime(T0 + 50_000);
+  it("stays read once read through, wherever it is scrolled after", () => {
+    const { result } = render(1);
+    jest.setSystemTime(T0 + 20_000);
+    act(() => result.current.markRead(1));
+    // Scrolled straight back to the top and left soon after: no later report
+    // undoes it.
+    jest.setSystemTime(T0 + 25_000);
+    act(() => listeners.blur());
+    expect(savedCompleted()).toEqual([true]);
+  });
+
+  it("takes no report for a bani other than the sitting's own", () => {
+    const { result } = render(1);
+    jest.setSystemTime(T0 + 20_000);
+    act(() => result.current.markRead(2));
+    act(() => listeners.blur());
+    expect(savedCompleted()).toEqual([false]);
+  });
+
+  it("takes no report once the sitting has ended", () => {
+    const { result } = render(1);
+    jest.setSystemTime(T0 + 20_000);
     act(() => appStateChange("background"));
-    await flush();
+    act(() => result.current.markRead(1));
 
-    expect(mockInsertReadSession).toHaveBeenCalledTimes(1);
-    expect(mockUpdateReadSession.mock.calls.at(-1)).toEqual([
-      1,
-      expect.objectContaining({ duration_seconds: 50 }),
-    ]);
-    expect(readingByDay()).toEqual({ "2026-08-20": 50 });
+    act(() => appStateChange("active"));
+    jest.setSystemTime(T0 + 40_000);
+    act(() => appStateChange("background"));
+    expect(savedCompleted()).toEqual([false, false]);
   });
 
-  it("writes nothing on a periodic save while no sitting is in progress", async () => {
-    focused = false;
-    render(1);
-    act(() => jest.advanceTimersByTime(READ_SAVE_EVERY_MS * 3));
-    await flush();
-    expect(mockInsertReadSession).not.toHaveBeenCalled();
-    expect(mockUpsertDailyActivity).not.toHaveBeenCalled();
+  it("starts the sitting after a return to the app unread", () => {
+    const { result } = render(1);
+    jest.setSystemTime(T0 + 20_000);
+    act(() => result.current.markRead(1));
+    act(() => appStateChange("background"));
+
+    act(() => appStateChange("active"));
+    jest.setSystemTime(T0 + 40_000);
+    act(() => appStateChange("background"));
+    expect(savedCompleted()).toEqual([true, false]);
   });
 
-  it("splits a sitting saved along the way at local midnight", async () => {
-    const beforeMidnight = new Date(2026, 7, 20, 23, 59, 40).getTime();
-    jest.setSystemTime(beforeMidnight);
-    render(1);
-    act(() => jest.advanceTimersByTime(READ_SAVE_EVERY_MS));
-    await flush();
+  describe("with a listen to the same bani", () => {
+    it("is completed by a listen heard through while it is open", () => {
+      render(1);
+      jest.setSystemTime(T0 + 60_000);
+      expect(countListenWithSitting(1, T0, Date.now())).toBe("credited");
 
-    jest.setSystemTime(beforeMidnight + 50_000);
-    act(() => listeners.blur());
-    await flush();
+      act(() => listeners.blur());
+      expect(savedCompleted()).toEqual([true]);
+    });
 
-    expect(readingByDay()).toEqual({ "2026-08-20": 20, "2026-08-21": 30 });
-  });
+    it("already counts the paath when it was read through during the listen", () => {
+      // Sync-scroll took the text to the end first, then the reader scrolled up.
+      const { result } = render(1);
+      jest.setSystemTime(T0 + 50_000);
+      act(() => result.current.markRead(1));
 
-  it("starts a new row when the account changes mid-sitting", async () => {
-    render(1);
-    act(() => jest.advanceTimersByTime(READ_SAVE_EVERY_MS));
-    await flush();
+      jest.setSystemTime(T0 + 60_000);
+      expect(countListenWithSitting(1, T0, Date.now())).toBe("counted");
+      act(() => listeners.blur());
+      expect(savedCompleted()).toEqual([true]);
+    });
 
-    mockAccount = "account-a";
-    jest.setSystemTime(Date.now() + 10_000);
-    act(() => listeners.blur());
-    await flush();
+    it("leaves a listen begun after it was read through as a paath of its own", () => {
+      const { result } = render(1);
+      jest.setSystemTime(T0 + 10_000);
+      act(() => result.current.markRead(1));
 
-    expect(mockInsertReadSession).toHaveBeenCalledTimes(2);
-    expect(mockUpdateReadSession).not.toHaveBeenCalled();
+      const listenStart = T0 + 60_000;
+      jest.setSystemTime(listenStart + 600_000);
+      expect(countListenWithSitting(1, listenStart, Date.now())).toBe("own");
+    });
+
+    it("is not taken by a listen to another bani", () => {
+      render(1);
+      jest.setSystemTime(T0 + 60_000);
+      expect(countListenWithSitting(2, T0, Date.now())).toBe("own");
+    });
+
+    it("is not taken once the Reader has been left", () => {
+      render(1);
+      jest.setSystemTime(T0 + 30_000);
+      act(() => listeners.blur());
+      jest.setSystemTime(T0 + 600_000);
+      expect(countListenWithSitting(1, T0, Date.now())).toBe("own");
+    });
   });
 });

@@ -7,6 +7,7 @@ import PropTypes from "prop-types";
 import { Spinner } from "@common/components/ui";
 import { useNetwork } from "@common/context";
 import { ArrowRightIcon, CloseIcon } from "@common/icons";
+import { setPlayerControls } from "@common/TrackPlayerUtils";
 import { STRINGS, CustomText } from "@common";
 import { audioTrackDialogStyles } from "../../style";
 import { useAudioTheme, useAudioThemedStyles } from "../../useAudioTheme";
@@ -173,23 +174,7 @@ const AudioTrackDialog = ({
   // Restore full notification capabilities after a preview ends.
   // Called after stop()+reset() so there is no queue left to show controls for,
   // but this also guards against any race where the notification lingers.
-  const restoreNotificationCapabilities = useCallback(async () => {
-    try {
-      const { Capability } = require("react-native-track-player"); // eslint-disable-line
-      await TrackPlayer.updateOptions({
-        capabilities: [
-          Capability.Play,
-          Capability.Pause,
-          Capability.SkipToNext,
-          Capability.SkipToPrevious,
-          Capability.Stop,
-        ],
-        compactCapabilities: [Capability.Play, Capability.Pause, Capability.SkipToNext],
-      });
-    } catch (_) {
-      // Non-critical: full controls will be restored on next normal playback setup.
-    }
-  }, []);
+  const restoreNotificationCapabilities = useCallback(() => setPlayerControls(true), []);
 
   /**
    * The preview ticker owns stopping the audio at the end of the 15-second
@@ -349,11 +334,7 @@ const AudioTrackDialog = ({
 
       // Strip all notification-bar controls so the user cannot interact
       // with pause/play/seek from the OS notification during a preview.
-      try {
-        await TrackPlayer.updateOptions({ capabilities: [], compactCapabilities: [] });
-      } catch (_) {
-        // Non-critical — preview audio still plays without notification controls.
-      }
+      await setPlayerControls(false);
 
       // ── Resolve a preloaded 15-second preview clip ───────────────────────
       // If the trimmed `-preview.m4a` clip is on disk (warmed by prefetchPreviews

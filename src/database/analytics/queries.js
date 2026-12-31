@@ -65,14 +65,6 @@ export const insertReadSession = async ({
   );
 };
 
-// Brings a sitting's row up to date as the Reader saves it along the way; the
-// row is written once, by insertReadSession, on the sitting's first save.
-export const updateReadSession = async (id, { end_time, duration_seconds, completed }) =>
-  runQuery(
-    `UPDATE bani_read_history SET end_time = ?, duration_seconds = ?, completed = ? WHERE id = ?`,
-    [end_time, duration_seconds, completed ? 1 : 0, id]
-  );
-
 export const getUnsyncedReadSessions = async () => {
   const result = await runQuery(`SELECT * FROM bani_read_history WHERE sync_status = 0 LIMIT 100`);
   return rowsToArray(result);
@@ -120,10 +112,12 @@ export const insertAudioSession = async ({
   artist_name,
   duration_played,
   completed,
+  created_at,
 }) => {
+  // `created_at` (seconds) is when the listen began; left out, it is now.
   return runQuery(
-    `INSERT INTO audio_history (audio_id, bani_id, bani_title, artist_id, artist_name, duration_played, completed)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO audio_history (audio_id, bani_id, bani_title, artist_id, artist_name, duration_played, completed, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%s','now')))`,
     [
       audio_id ?? null,
       bani_id,
@@ -132,6 +126,7 @@ export const insertAudioSession = async ({
       artist_name ?? null,
       duration_played,
       completed ? 1 : 0,
+      created_at ?? null,
     ]
   );
 };
@@ -143,6 +138,10 @@ export const addAudioSessionSeconds = async (id, seconds) =>
     seconds,
     id,
   ]);
+
+// A listen that heard its bani through (listeningRecorder).
+export const markAudioSessionCompleted = async (id) =>
+  runQuery(`UPDATE audio_history SET completed = 1 WHERE id = ?`, [id]);
 
 export const getUnsyncedAudioSessions = async () => {
   const result = await runQuery(`SELECT * FROM audio_history WHERE sync_status = 0 LIMIT 100`);
@@ -457,9 +456,12 @@ export const getDayDetail = async (dateStr) => {
        ORDER BY duration DESC`,
       [dateStr]
     ),
-    // created_at is strftime('%s','now') → seconds; no division needed
+    // created_at is in seconds, when the listen began. completed and
+    // completed_at as for the reads above, completed_at in milliseconds like
+    // theirs: a listen that heard the bani through completes it too.
     runQuery(
-      `SELECT bani_id, bani_title, SUM(duration_played) as duration
+      `SELECT bani_id, bani_title, SUM(duration_played) as duration, MAX(completed) as completed,
+              MAX(CASE WHEN completed = 1 THEN created_at * 1000 END) as completed_at
        FROM audio_history
        WHERE date(created_at, 'unixepoch', 'localtime') = ?
        GROUP BY bani_id
@@ -516,12 +518,15 @@ export const getAllBaniReadCounts = async () => {
 
 // ─── Completed banis ───────────────────────────────────────────────────────────
 
-// Counts reading sessions marked completed — `completed` is set by
-// useReadingSession based on scroll position (>=95% through the bani),
-// not time spent, so this reflects sessions the reader actually finished.
+// Counts the banis completed, each time: sittings read through — `completed`
+// is set by useReadingSession from the scroll position (>=95% through the
+// bani), not time spent — and listens heard through (listeningRecorder). A
+// listen that was the same paath as a sitting completed that sitting instead
+// of its own row, so the two never count one paath twice.
 export const getCompletedBanisCount = async () => {
   const result = await runQuery(
-    `SELECT COUNT(*) as cnt FROM bani_read_history WHERE completed = 1`
+    `SELECT (SELECT COUNT(*) FROM bani_read_history WHERE completed = 1)
+          + (SELECT COUNT(*) FROM audio_history WHERE completed = 1) as cnt`
   );
   const rows = rowsToArray(result);
   return rows[0]?.cnt ?? 0;

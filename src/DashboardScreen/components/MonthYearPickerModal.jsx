@@ -21,11 +21,18 @@ import {
 // time so a language switch is reflected immediately.
 const monthLabels = () => Array.from({ length: 12 }, (_, i) => monthShort(i));
 
-/** Earliest month any activity can exist for. Nothing before it is reachable. */
-const FLOOR = constant.DASHBOARD_HISTORY_FLOOR;
+/**
+ * Earliest month any activity can exist for. Nothing before it is reachable.
+ * Read when it is used, not as this file loads: `constant` comes through
+ * @common, which can still be loading then.
+ */
+const historyFloor = () => constant.DASHBOARD_HISTORY_FLOOR;
 
 /** The floor as a `YYYY-MM-DD`, to compare with a Nanakshahi month's dates. */
-const FLOOR_DATE = `${FLOOR.year}-${String(FLOOR.month).padStart(2, "0")}-01`;
+const historyFloorDate = () => {
+  const { year, month } = historyFloor();
+  return `${year}-${String(month).padStart(2, "0")}-01`;
+};
 
 const getToday = () => {
   const n = new Date();
@@ -43,7 +50,7 @@ const getTodayStr = () => {
 // if it reaches the history floor — the same rule the calendar's arrows follow.
 const nanakshahiMonthPickable = (nsYear, nsMonth) => {
   const range = nanakshahiMonthRange(nsYear, nsMonth);
-  return Boolean(range) && range.end >= FLOOR_DATE;
+  return Boolean(range) && range.end >= historyFloorDate();
 };
 
 // A Samat is worth stepping to when any of its months can be picked.
@@ -177,7 +184,8 @@ const MonthYearPickerModal = ({ visible, year, month, onSelect, onClose, nanaksh
   // Stepping back a whole year from the earliest year with any history would
   // land entirely before it, so the control is not offered. A Samat SGPC has
   // not published has no months to show, so neither arrow goes to one.
-  const canGoBack = nanakshahi ? nanakshahiYearPickable(viewYear - 1) : viewYear - 1 >= FLOOR.year;
+  const floor = historyFloor();
+  const canGoBack = nanakshahi ? nanakshahiYearPickable(viewYear - 1) : viewYear - 1 >= floor.year;
   const canGoForward = nanakshahi ? nanakshahiYearPickable(viewYear + 1) : true;
   const nsMonths = nanakshahi ? getNanakshahiYear(viewYear)?.months ?? [] : null;
   const cells = nanakshahi
@@ -195,7 +203,7 @@ const MonthYearPickerModal = ({ visible, year, month, onSelect, onClose, nanaksh
         // never will. Shown but not selectable, rather than removed — pulling
         // four chips out of a 12-cell grid reflows the rest and makes the year
         // look like it starts in July.
-        unavailable: viewYear === FLOOR.year && i + 1 < FLOOR.month,
+        unavailable: viewYear === floor.year && i + 1 < floor.month,
       }));
   const yearLabel = nanakshahi ? toGurmukhiDigits(viewYear) : viewYear;
 

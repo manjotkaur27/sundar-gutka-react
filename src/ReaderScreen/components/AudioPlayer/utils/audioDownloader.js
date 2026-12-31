@@ -244,6 +244,9 @@ export const getPreviewRemoteUrl = (url) => {
   return normalized.replace(/\.m4a(\?|$)/i, "-preview.m4a$1");
 };
 
+// Whether `url` is one of those clips, on disk or on the CDN.
+export const isPreviewClip = (url) => typeof url === "string" && /-preview\.m4a(\?|$)/i.test(url);
+
 export const getFullPreviewTrackPath = (previewUrl) => {
   const { artistName, fileName } = generateFilename(previewUrl);
   return `${PREVIEW_AUDIO_DIRECTORY}/${artistName}/${fileName}`;

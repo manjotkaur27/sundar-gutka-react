@@ -55,6 +55,42 @@ const isNotInitialized = (error) =>
 const MAX_SETUP_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 500;
 
+// The player's whole option set. RNTP's updateOptions replaces the options
+// rather than merging them: on Android, MusicService.updateOptions cancels the
+// progress-event job and restarts it only when progressUpdateEventInterval is
+// given, and puts appKilledPlaybackBehavior, the notification icon and its
+// colour back to their defaults when they are left out; on iOS a missing
+// interval reads as 0, which turns progress events off. Those events drive
+// the listening recorder and the now-playing progress, so every call sends
+// the full set and only the controls differ.
+const playerOptions = (withControls) => {
+  const { Capability, AppKilledPlaybackBehavior } = loadRNTP();
+  return {
+    // Fewer progress events -> less UI/notification churn on low-end devices.
+    progressUpdateEventInterval: 2,
+    // Small icon shown in Android notification (RNTP v4 expects a JS map with a uri field)
+    icon: { uri: "ic_notification" },
+    android: {
+      appKilledPlaybackBehavior: AppKilledPlaybackBehavior.StopPlaybackAndRemoveNotification,
+      notificationChannelName: "Sundar Gutka Playback V4",
+      notificationChannelDescription: "Gurbani audio playback controls",
+      notificationColor: 0xffeeb14f,
+    },
+    capabilities: withControls
+      ? [
+          Capability.Play,
+          Capability.Pause,
+          Capability.SkipToNext,
+          Capability.SkipToPrevious,
+          Capability.Stop,
+        ]
+      : [],
+    compactCapabilities: withControls
+      ? [Capability.Play, Capability.Pause, Capability.SkipToNext]
+      : [],
+  };
+};
+
 // Singleton service to manage TrackPlayer initialization
 class TrackPlayerService {
   constructor() {
@@ -135,7 +171,7 @@ class TrackPlayerService {
     // Resolve RNTP lazily here — by the time initialize() is called the
     // native module is guaranteed to be registered by the Android runtime.
     const TrackPlayer = loadRNTP().default;
-    const { Capability, RepeatMode, AppKilledPlaybackBehavior } = loadRNTP();
+    const { RepeatMode } = loadRNTP();
 
     try {
       await TrackPlayer.setupPlayer({
@@ -172,26 +208,7 @@ class TrackPlayerService {
 
     await TrackPlayer.setRepeatMode(RepeatMode.Off);
 
-    await TrackPlayer.updateOptions({
-      // Fewer progress events -> less UI/notification churn on low-end devices.
-      progressUpdateEventInterval: 2,
-      // Small icon shown in Android notification (RNTP v4 expects a JS map with a uri field)
-      icon: { uri: "ic_notification" },
-      android: {
-        appKilledPlaybackBehavior: AppKilledPlaybackBehavior.StopPlaybackAndRemoveNotification,
-        notificationChannelName: "Sundar Gutka Playback V4",
-        notificationChannelDescription: "Gurbani audio playback controls",
-        notificationColor: 0xffeeb14f,
-      },
-      capabilities: [
-        Capability.Play,
-        Capability.Pause,
-        Capability.SkipToNext,
-        Capability.SkipToPrevious,
-        Capability.Stop,
-      ],
-      compactCapabilities: [Capability.Play, Capability.Pause, Capability.SkipToNext],
-    });
+    await TrackPlayer.updateOptions(playerOptions(true));
   }
 
   // The flag only says what THIS side did; the native service can go away
@@ -315,3 +332,12 @@ export const pauseTrack = () => withPlayer("pausing track", (player) => player.p
 export const stopTrack = () => withPlayer("stopping track", (player) => player.stop());
 
 export const resetPlayer = () => withPlayer("resetting player", (player) => player.reset());
+
+/**
+ * Shows or hides the player's controls in the notification, lock screen and
+ * headset, keeping every other option — progress events included — as set up.
+ *
+ * @param {boolean} enabled
+ */
+export const setPlayerControls = (enabled) =>
+  withPlayer("updating player controls", (player) => player.updateOptions(playerOptions(enabled)));

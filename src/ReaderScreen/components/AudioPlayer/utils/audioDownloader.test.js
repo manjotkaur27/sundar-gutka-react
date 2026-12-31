@@ -7,6 +7,8 @@ import {
   getFullLocalJsonPath,
   downloadAudioOnly,
   downloadLyricsOnly,
+  getPreviewRemoteUrl,
+  isPreviewClip,
 } from "./audioDownloader";
 
 // Mock react-native-fs
@@ -624,5 +626,24 @@ describe("audioDownloader", () => {
         expect.stringContaining("Download error for Test Track")
       );
     });
+  });
+});
+
+describe("isPreviewClip", () => {
+  const TRACK = "https://cdn.example.org/audio/BhaiJarnailSingh/JapjiSahib.m4a";
+
+  it("knows a preview clip on the CDN and on disk", () => {
+    expect(isPreviewClip(getPreviewRemoteUrl(TRACK))).toBe(true);
+    expect(
+      isPreviewClip("file:///data/files/audio_preview_v2/BhaiJarnailSingh/JapjiSahib-preview.m4a")
+    ).toBe(true);
+    expect(isPreviewClip(`${getPreviewRemoteUrl(TRACK)}?v=2`)).toBe(true);
+  });
+
+  it("does not take the recording, or nothing, for one", () => {
+    expect(isPreviewClip(TRACK)).toBe(false);
+    expect(isPreviewClip("file:///data/files/audio/BhaiJarnailSingh/JapjiSahib.m4a")).toBe(false);
+    expect(isPreviewClip(undefined)).toBe(false);
+    expect(isPreviewClip(null)).toBe(false);
   });
 });
