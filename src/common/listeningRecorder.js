@@ -238,6 +238,13 @@ const startListeningRecorder = (store) => {
     return true;
   };
 
+  // Rings the sync doorbell once what has been queued so far is in the
+  // database, so whatever it wakes (the sync, the Dashboard on screen) reads
+  // the listen there rather than the moment before it.
+  const pushWhenSaved = () => {
+    writes.then(() => requestPush("listening-session"));
+  };
+
   const end = (now) => {
     if (!listen) return false;
     closeSegment(now);
@@ -266,7 +273,7 @@ const startListeningRecorder = (store) => {
     if (outcome !== "own") return;
     listen.ownCompleted = true;
     if (!checkpoint(now)) write(listen, [], 0);
-    requestPush("listening-session");
+    pushWhenSaved();
   };
 
   // Follows the place in the recording: each step that is the audio playing
@@ -281,7 +288,7 @@ const startListeningRecorder = (store) => {
       position <= listen.duration * RESTART_SHARE
     ) {
       const { track } = listen;
-      if (end(now)) requestPush("listening-session");
+      if (end(now)) pushWhenSaved();
       begin(track, now);
       startSegment(now);
     }
@@ -336,7 +343,7 @@ const startListeningRecorder = (store) => {
       if (!playing) return;
       playing = false;
       closeSegment(now);
-      if (save(now) && STOPPED.has(state)) requestPush("listening-session");
+      if (save(now) && STOPPED.has(state)) pushWhenSaved();
     }),
     TrackPlayer.addEventListener(Event.PlaybackActiveTrackChanged, ({ track }) => {
       const now = Date.now();
@@ -346,7 +353,7 @@ const startListeningRecorder = (store) => {
         listen.track = track;
         return;
       }
-      if (end(now)) requestPush("listening-session");
+      if (end(now)) pushWhenSaved();
       if (!track) return;
       begin(track, now);
       if (playing) startSegment(now);
@@ -363,11 +370,11 @@ const startListeningRecorder = (store) => {
     }),
     TrackPlayer.addEventListener(Event.PlaybackQueueEnded, () => {
       playing = false;
-      if (end(Date.now())) requestPush("listening-session");
+      if (end(Date.now())) pushWhenSaved();
     }),
     AppState.addEventListener("change", (state) => {
       if (state !== "background" && state !== "inactive") return;
-      if (checkpoint(Date.now())) requestPush("listening-session");
+      if (checkpoint(Date.now())) pushWhenSaved();
     }),
   ];
 

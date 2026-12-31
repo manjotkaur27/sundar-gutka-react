@@ -18,7 +18,7 @@ import WebViewUnavailable from "@common/components/WebViewUnavailable";
 import { foldableTopSpace, useFoldableInsetTop } from "@common/deviceForm";
 import useReadingSession from "@common/hooks/useReadingSession";
 import { setNowPlaying } from "@common/nowPlaying";
-import { baniItems } from "@common/pothi/model";
+import { baniItems, pothiReadKey } from "@common/pothi/model";
 import { readerBanis, resolveBanis } from "@common/pothi/selectors";
 import { createPothiReadThrough, scrolledIntoEnd } from "@common/readThrough";
 import { flushPersistedState } from "@common/store";
@@ -169,10 +169,13 @@ const Reader = ({ navigation, route }) => {
     pothi = null,
     autoplay = false,
     resumeAudio = null,
+    startBani = null,
   } = route.params.params || {};
   // Read Pothi: every bani of a pothi on one page. `pothi` is
   // `{ id, title, banis }`, each bani `{ id, title, titleUni }`. Null when one
   // bani is being read. `autoplay` opens it with its audio playing.
+  // `startBani` opens it in that bani: at the pothi's own place when that is
+  // in the bani, else at the bani's first line.
   //
   // A user pothi's banis are read live from the store, as its own screen reads
   // them. The params are a snapshot from when the Reader was opened — reopened
@@ -232,7 +235,7 @@ const Reader = ({ navigation, route }) => {
   }, [readingPothi, pothiBaniKey, pothiBaniByKey]);
   // Where the reading position is kept: under the bani, or for a pothi read
   // whole, under the pothi — one place on one long page.
-  const positionKey = readingPothi ? `pothi-${readingPothi.id}` : id;
+  const positionKey = readingPothi ? pothiReadKey(readingPothi.id) : id;
   // The line saved as the bani's reading position (a one-item list). A pothi
   // read as one page has its own, kept on the pothi, so it shows only that.
   const savedTuks = useSelector((state) =>
@@ -667,6 +670,12 @@ const Reader = ({ navigation, route }) => {
     );
   }, [sessionBani]);
 
+  // Every open is recorded, so Today's Nitnem can carry on the way the Nitnem
+  // was last read: bani by bani, or as its pothi read whole (continueWay).
+  useEffect(() => {
+    dispatch(actions.setReaderOpened(positionKey));
+  }, [dispatch, positionKey]);
+
   // A fresh bani starts at 0% progress. The Reader screen is REUSED across
   // banis (navigating to "Reader" swaps route.params without remounting), so
   // without this reset scrollPercentRef keeps the PREVIOUS bani's value, and
@@ -945,22 +954,43 @@ const Reader = ({ navigation, route }) => {
       }
       return null;
     };
-    const openingBani = openingBaniRef.current;
-    if (openingBani !== null && pothiBaniByKey.has(String(openingBani))) {
-      // The page opens where the reader left off instead of the saved line
-      // when that is further down, so a later bani they left off in is where
-      // reading starts. Entering the saved line's bani first would credit it
-      // as read on the way past.
-      const leftOff = restoreFallbackRef.current;
-      const leftOffRow = leftOff?.atEnd ? shabad[shabad.length - 1].id : leftOff?.elementId;
-      const leftOffBani = baniOfRow(leftOffRow);
-      const leftOffLater =
-        leftOffBani !== null && pothiOrder.get(leftOffBani) > pothiOrder.get(String(openingBani));
-      enterPothiBani(leftOffLater ? leftOffBani : String(openingBani));
+    // The bani the page opens in at its own place.
+    const openingBaniKey = () => {
+      const openingBani = openingBaniRef.current;
+      if (openingBani !== null && pothiBaniByKey.has(String(openingBani))) {
+        // The page opens where the reader left off instead of the saved line
+        // when that is further down, so a later bani they left off in is where
+        // reading starts. Entering the saved line's bani first would credit it
+        // as read on the way past.
+        const leftOff = restoreFallbackRef.current;
+        const leftOffRow = leftOff?.atEnd ? shabad[shabad.length - 1].id : leftOff?.elementId;
+        const leftOffBani = baniOfRow(leftOffRow);
+        const leftOffLater =
+          leftOffBani !== null && pothiOrder.get(leftOffBani) > pothiOrder.get(String(openingBani));
+        return leftOffLater ? leftOffBani : String(openingBani);
+      }
+      return baniOfRow(currentElementIdRef.current) ?? String(readingPothi.banis[0].id);
+    };
+    const opening = openingBaniKey();
+    // Asked to open in another bani: the page opens at that bani's first line
+    // instead. The page has not loaded yet, so the restore it is sent once it
+    // has (handleLoadEnd) goes there.
+    const start = startBani === null ? null : String(startBani);
+    const startRow =
+      start !== null && start !== opening && pothiBaniByKey.has(start)
+        ? shabad.find((row) => row.pothiBaniStart && String(row.pothiBaniId) === start)
+        : null;
+    if (startRow) {
+      currentElementIdRef.current = String(startRow.id);
+      currentSequenceRef.current = null;
+      openingBaniRef.current = null;
+      restoreFallbackRef.current = null;
+      centerSavedLineRef.current = false;
+      enterPothiBani(start);
       return;
     }
-    enterPothiBani(baniOfRow(currentElementIdRef.current) ?? String(readingPothi.banis[0].id));
-  }, [readingPothi, shabad, enterPothiBani, pothiBaniByKey, pothiOrder]);
+    enterPothiBani(opening);
+  }, [readingPothi, shabad, enterPothiBani, pothiBaniByKey, pothiOrder, startBani]);
 
   // Handle app state changes
   useEffect(() => {

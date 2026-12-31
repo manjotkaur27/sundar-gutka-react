@@ -7,10 +7,13 @@ import PropTypes from "prop-types";
 import { Text as UIText } from "@common/components/ui";
 import useBaniLookup from "@common/hooks/useBaniLookup";
 import nitnemAutoCompletions from "@common/nitnem/completions";
+import continueWay from "@common/nitnem/continueWay";
 import nitnemSelection from "@common/nitnem/selection";
 import { defaultPothi } from "@common/pothi/model";
+import { readerBanis } from "@common/pothi/selectors";
 import { CustomText, STRINGS, constant, actions, logError, trackDashboardEvent } from "@common";
 import { getDayDetail } from "../../database/analytics";
+import usePothiTitle from "../../Pothi/hooks/usePothiTitle";
 import { requestPush } from "../../services/dashboard/syncSignal";
 import CheckCircle from "./CheckCircle";
 import DashboardCard from "./DashboardCard";
@@ -335,6 +338,9 @@ const TodaysNitnem = ({ refreshKey = 0 }) => {
   // nothing here writes the pothi or the sync payload.
   const { ids: selectedBaniIds, emptied } = useMemo(() => nitnemSelection(morning), [morning]);
   const { map: baniMap, nameOf } = useBaniLookup();
+  // When the Reader last opened the pothi and each bani, for Continue.
+  const openedAt = useSelector((state) => state.readerOpenedAt);
+  const { titleFor: pothiTitleFor } = usePothiTitle();
 
   const [editVisible, setEditVisible] = useState(false);
   // This card edits the Morning Nitnem POTHI. Signed in, the two are one list
@@ -393,6 +399,41 @@ const TodaysNitnem = ({ refreshKey = 0 }) => {
     },
     [baniMap, dispatch, navigation, doneSet]
   );
+
+  // Continue carries on the way the Nitnem was last read (continueWay). Read as
+  // its pothi, the pothi opens in the first bani not done, at the pothi's own
+  // place when that is in the bani; otherwise that bani opens on its own.
+  const continueNitnem = useCallback(() => {
+    const way = continueWay({
+      pothiId: morning?.id ?? null,
+      baniIds: selectedBaniIds,
+      openedAt,
+    });
+    const banis = readerBanis(selectedBaniIds.map((id) => baniMap[id]).filter(Boolean));
+    if (way !== "pothi" || !baniMap[firstIncomplete]) {
+      openBani(firstIncomplete);
+      return;
+    }
+    trackDashboardEvent("nitnem_bani_open", { bani_id: firstIncomplete, done: false });
+    dispatch(actions.toggleAudio(false));
+    navigation.navigate(constant.READER, {
+      key: `Reader-pothi-${morning.id}`,
+      params: {
+        pothi: { id: morning.id, title: pothiTitleFor(morning), banis },
+        startBani: firstIncomplete,
+      },
+    });
+  }, [
+    morning,
+    selectedBaniIds,
+    openedAt,
+    baniMap,
+    firstIncomplete,
+    openBani,
+    dispatch,
+    navigation,
+    pothiTitleFor,
+  ]);
 
   // English spells the count out ("two banis left"); other languages keep the
   // numeral since spelled-out numbers need per-language translation we don't have.
@@ -455,7 +496,7 @@ const TodaysNitnem = ({ refreshKey = 0 }) => {
       <View style={styles.actions}>
         <Pressable
           style={[styles.primaryBtn, { backgroundColor: accentBlue }]}
-          onPress={() => openBani(firstIncomplete)}
+          onPress={continueNitnem}
           accessibilityRole="button"
         >
           <PlayIcon color={c.onAccent} />
