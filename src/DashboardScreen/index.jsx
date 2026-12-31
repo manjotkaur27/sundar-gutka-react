@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useEffect, useRef } from "react";
-import { ScrollView, View, StyleSheet, InteractionManager } from "react-native";
+import { AppState, ScrollView, View, StyleSheet, InteractionManager } from "react-native";
 import { useSelector } from "react-redux";
 import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { themeForScreen } from "@theme/screenPalettes";
@@ -15,7 +15,7 @@ import {
 import { PullToRefresh } from "../common/components/ui";
 import { getOrCreateSummary } from "../database/analytics";
 import { useRestoreTick } from "../services/dashboard/restoreSignal";
-import { requestPull } from "../services/dashboard/syncSignal";
+import { requestPull, subscribePush } from "../services/dashboard/syncSignal";
 import { computeStreaks } from "../services/streakEngine";
 import DashboardHeader from "./components/DashboardHeader";
 import { SECTION_REGISTRY } from "./components/sectionRegistry";
@@ -109,13 +109,13 @@ const DashboardScreen = () => {
   useFocusEffect(
     useCallback(() => {
       let active = true;
-      // Defer SQLite work until after the navigation animation to avoid bridge
-      // contention with the Reader's saveSession writes that fire on blur.
-      const task = InteractionManager.runAfterInteractions(async () => {
+      // Streaks first, as the sections read them, then every section refetches.
+      // The journey view is reported for an arrival on the Dashboard only.
+      const refresh = async ({ arrived = false } = {}) => {
         try {
           await computeStreaks();
           const summary = await getOrCreateSummary();
-          if (active && summary) {
+          if (arrived && active && summary) {
             trackJourneyView(summary.current_streak ?? 0, summary.total_days_active ?? 0).catch(
               () => {}
             );
@@ -124,10 +124,26 @@ const DashboardScreen = () => {
           logError(err);
         }
         if (active) setRefreshKey((k) => k + 1);
+      };
+      // Defer SQLite work until after the navigation animation to avoid bridge
+      // contention with the Reader's saveSession writes that fire on blur.
+      const task = InteractionManager.runAfterInteractions(() => refresh({ arrived: true }));
+      // Reading and listening are also saved with the Dashboard already in
+      // front: a bani or a pothi playing on to its end, on screen or with the
+      // app in the background. Each save rings the sync doorbell once it is in
+      // the database, and the Dashboard refetches then, and on coming back to
+      // the app, instead of showing what it read when it was last opened.
+      const unsubscribe = subscribePush((reason) => {
+        if (reason === "reading-session" || reason === "listening-session") refresh();
+      });
+      const appState = AppState.addEventListener("change", (state) => {
+        if (state === "active") refresh();
       });
       return () => {
         active = false;
         task.cancel();
+        unsubscribe();
+        appState.remove();
       };
     }, [])
   );

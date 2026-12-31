@@ -69,6 +69,12 @@ export const isBaniItem = (item) =>
 /** A pothi's bani items, in order — what every screen shows and counts. */
 export const baniItems = (folder) => (folder?.items ?? []).filter(isBaniItem);
 
+/**
+ * The key a pothi read whole is kept under where the Reader keys a bani by its
+ * id: its reading position, and when the Reader last opened it.
+ */
+export const pothiReadKey = (pothiId) => `pothi-${pothiId}`;
+
 /** An item this app does not show, kept exactly as it arrived. */
 const isKeptItem = (item) =>
   Boolean(item) && typeof item === "object" && typeof item.id === "string" && item.id.length > 0;

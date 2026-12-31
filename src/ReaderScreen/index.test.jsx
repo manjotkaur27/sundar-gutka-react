@@ -236,6 +236,10 @@ jest.mock("@common", () => ({
       type: "SET_CURRENT_BANI",
       value: bani,
     })),
+    setReaderOpened: jest.fn((key) => ({
+      type: "SET_READER_OPENED",
+      value: { key: String(key) },
+    })),
     setBookmarkSequenceString: jest.fn((seq) => ({
       type: "SET_BOOKMARK_SEQUENCE_STRING",
       value: seq,
@@ -456,6 +460,16 @@ describe("Reader", () => {
         title: "Test Bani",
         titleUni: "ਟੈਸਟ ਬਾਣੀ",
       },
+    });
+  });
+
+  // Today's Nitnem carries on the way the Nitnem was last read (continueWay).
+  it("records the open under the bani's own key", () => {
+    render(<Reader navigation={mockNavigation} route={mockRoute} />);
+
+    expect(mockDispatch).toHaveBeenCalledWith({
+      type: "SET_READER_OPENED",
+      value: { key: "123" },
     });
   });
 

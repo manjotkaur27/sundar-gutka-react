@@ -708,6 +708,18 @@ const audioProgress = (state = {}, action) => {
 const currentBani = createReducer(null, {
   [actionTypes.SET_CURRENT_BANI]: (state, action) => action.value,
 });
+// When the Reader last opened each bani, and each pothi read whole, under the
+// key its reading position is kept under. Today's Nitnem reads it to carry on
+// the way the Nitnem was last read (continueWay).
+const readerOpenedAt = createReducer(
+  {},
+  {
+    [actionTypes.SET_READER_OPENED]: (state, action) => ({
+      ...state,
+      [action.value.key]: action.value.at,
+    }),
+  }
+);
 
 // Two counters rather than one "last reader gesture" value: the floating audio
 // player reacts to each in the opposite direction, and a single value could not
@@ -1271,6 +1283,7 @@ const appReducer = combineReducers({
   remoteThemes,
   audioProgress,
   currentBani,
+  readerOpenedAt,
   readerTapTick,
   readerScrollDownTick,
   isPlayerDragging,

@@ -121,6 +121,13 @@ export const setCurrentBani = (bani) => {
   return { type: actionTypes.SET_CURRENT_BANI, value: bani };
 };
 
+// The Reader opened a bani, or a pothi read whole: `key` is the one its
+// reading position is kept under.
+export const setReaderOpened = (key, at = Date.now()) => ({
+  type: actionTypes.SET_READER_OPENED,
+  value: { key: String(key), at },
+});
+
 export const toggleStatusBar = (value) => {
   trackSettingEvent(constant.STATUS_BAR, value);
   return { type: actionTypes.TOGGLE_STATUS_BAR, value };

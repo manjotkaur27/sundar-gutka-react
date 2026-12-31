@@ -363,6 +363,26 @@ describe("a listen heard through", () => {
     await play();
   };
 
+  // The Dashboard on screen refetches on it, so it must find the completion.
+  it("rings the sync doorbell only once the completion is in the database", async () => {
+    await listenToJapji();
+    await playTo(530);
+    let finishMark;
+    mockMark.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishMark = resolve;
+        })
+    );
+    requestPush.mockClear();
+    await playTo(560);
+    expect(mockMark).toHaveBeenCalledTimes(1);
+    expect(requestPush).not.toHaveBeenCalled();
+    finishMark();
+    await settle();
+    expect(requestPush).toHaveBeenCalledWith("listening-session");
+  });
+
   it("completes the bani once, at normal speed", async () => {
     await listenToJapji();
     await playTo(530);
